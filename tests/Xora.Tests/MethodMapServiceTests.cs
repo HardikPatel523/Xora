@@ -170,6 +170,28 @@ namespace Xora.Tests
         }
 
         [TestMethod]
+        public async Task Build_FillsAccessModifiersFromSource()
+        {
+            var xref = new FakeXRefSource()
+                .Ref("/Classes/A/Methods/caller", Run)
+                .Ref(Run, "/Classes/B/Methods/helper")
+                .Ref(Run, "/Classes/Args/Methods/record");
+            var sources = new FakeMethodSources()
+                .Element("/Classes/SalesFormLetter", null, ("run", "public void run()\n{\n}"))
+                .Element("/Classes/A", null, ("caller", "protected void caller()\n{\n}"))
+                .Element("/Classes/B", null, ("helper", "static boolean helper()\n{\n}"));
+
+            var graph = await new MethodMapService(xref, new FakeClassifier(), null, sources).BuildAsync(Run, new MethodMapOptions { Depth = 1 }, CancellationToken.None);
+            var expanded = await new MethodMapService(xref, new FakeClassifier(), null, sources).ExpandAsync(Run, Direction.Upstream, 0, null, CancellationToken.None);
+
+            Assert.AreEqual("public", graph.Nodes.Single(n => n.Id == Run).Access);
+            Assert.AreEqual("protected", graph.Nodes.Single(n => n.Id == "/Classes/A/Methods/caller").Access);
+            Assert.AreEqual(string.Empty, graph.Nodes.Single(n => n.Id == "/Classes/B/Methods/helper").Access, "no modifier written: public by default");
+            Assert.IsNull(graph.Nodes.Single(n => n.Id == "/Classes/Args/Methods/record").Access, "no source found");
+            Assert.AreEqual("protected", expanded.Nodes.Single(n => n.Id == "/Classes/A/Methods/caller").Access, "expansions are filled too");
+        }
+
+        [TestMethod]
         public async Task Build_LoadsSecondLevelAndRespectsNodeLimit()
         {
             var xref = new FakeXRefSource();

@@ -2,10 +2,20 @@
 
 *Visual Intelligence for X++ Developers.* A Visual Studio extension for Dynamics 365 Finance & Operations / SCM developers.
 
-**Status: 0.1.0-preview prototype.**
-- **Method Map:** methods of classes, tables, forms (incl. control and data source methods), views, maps and data entities.
-- **Element Map:** the Class Map generalised to tables, forms, data entities, views, queries, maps, EDTs, enums, extensions, menu items and security objects.
-- **Structure Map:** every method of a class, table or form A–Z, one line each with its signature (access, modifiers, return type, name, parameters). Click a card to open its full code in place; use `›` to see the methods it calls, in source order, and keep expanding to follow the flow. Everything starts collapsed.
+**Status: 0.6.0-preview prototype.** One entry point, **Xora › Show in Xora** (X++ editor right-click or Extensions menu), and three tabs:
+- **Dependencies:** who uses it and what it uses.
+  - **For a method:** callers, calls, Chain of Command wrappers, event handlers and overrides.
+  - **For an element** (class, table, form, data entity, view, query, map, EDT, enum, extension, menu item, security object): its dependents and dependencies, grouped by category.
+  - Each card shows the access level or element kind, the name, and the class or module.
+- **Flow:** every method of a class, table or form A–Z, one line each (access and name).
+  - Click a card to open its full signature, class and code in place.
+  - Use `›` to see the methods it calls, in source order, and keep expanding to follow the flow.
+  - Everything starts collapsed.
+- **Relations:** enter any number of components (classes, tables, forms, data entities, …; up to 20) and see how they relate.
+  - Direct links between them, plus "in-between" elements that connect two or more of them.
+  - Lines show the kind (relation, uses, form uses, extends, CoC, …) and the number of references.
+  - Click a line to list the actual references, and click one to open the source at that line.
+- **Copy map as image** (camera button, P): the whole map as a high-resolution PNG on the clipboard.
 - **Impact Analysis:** planned.
 
 ## Build

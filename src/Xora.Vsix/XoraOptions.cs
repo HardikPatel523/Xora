@@ -6,37 +6,37 @@ using Xora.Environment;
 
 namespace Xora.Vsix
 {
-    /// <summary>Tools › Options › Xora › Method Map.</summary>
+    /// <summary>Tools › Options › Xora › General.</summary>
     [Guid("ee376492-062f-4527-9dd9-a85247d147d0")]
     public sealed class XoraOptions : DialogPage
     {
-        [Category("Method Map")]
+        [Category("Dependencies")]
         [DisplayName("Depth")]
         [Description("Levels of callers and calls loaded when a map opens (1–4). Default 2.")]
         [DefaultValue(MethodMapOptions.DefaultDepth)]
         public int Depth { get; set; } = MethodMapOptions.DefaultDepth;
 
-        [Category("Method Map")]
+        [Category("Dependencies")]
         [DisplayName("References per node")]
         [Description("Callers or calls shown per node before a “+N more” node (3–200). Deeper levels show a quarter. Default 20.")]
         [DefaultValue(20)]
         public int MaxChildrenPerNode { get; set; } = 20;
 
-        [Category("Method Map")]
+        [Category("Dependencies")]
         [DisplayName("Maximum nodes")]
         [Description("Upper bound for nodes loaded when a map opens (20–2000). Default 250.")]
         [DefaultValue(250)]
         public int MaxNodes { get; set; } = 250;
 
-        [Category("Method Map")]
+        [Category("Dependencies")]
         [DisplayName("Hide test models")]
         [Description("Hide callers from packages or models whose name contains “Test”. Calls are always shown.")]
         [DefaultValue(true)]
         public bool ExcludeTestModels { get; set; } = true;
 
-        [Category("Structure Map")]
+        [Category("Flow")]
         [DisplayName("Expanded code lines")]
-        [Description("Most lines shown when a Structure Map card is expanded (20–2000). Longer methods end with “+N more lines”. Default 400.")]
+        [Description("Most lines shown when a Flow card is opened (20–2000). Longer methods end with “+N more lines”. Default 400.")]
         [DefaultValue(StructureMapOptions.DefaultMaxCodeLines)]
         public int StructureMaxCodeLines { get; set; } = StructureMapOptions.DefaultMaxCodeLines;
 

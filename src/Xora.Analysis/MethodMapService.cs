@@ -30,13 +30,19 @@ namespace Xora.Analysis
         private readonly IXRefSource xref;
         private readonly IModuleClassifier classifier;
         private readonly ISourceMethodProvider sourceMethods;
+        private readonly IMethodSourceProvider sources;
         private ModuleContext moduleContext;
 
-        public MethodMapService(IXRefSource xref, IModuleClassifier classifier, ISourceMethodProvider sourceMethods = null)
+        /// <param name="xref">Read-only cross-reference data.</param>
+        /// <param name="classifier">Custom/Microsoft and test-model classification.</param>
+        /// <param name="sourceMethods">Optional: method names in source, for stale-data notices.</param>
+        /// <param name="sources">Optional: element source, for the access modifier shown on method cards.</param>
+        public MethodMapService(IXRefSource xref, IModuleClassifier classifier, ISourceMethodProvider sourceMethods = null, IMethodSourceProvider sources = null)
         {
             this.xref = xref ?? throw new ArgumentNullException(nameof(xref));
             this.classifier = classifier ?? throw new ArgumentNullException(nameof(classifier));
             this.sourceMethods = sourceMethods;
+            this.sources = sources;
         }
 
         public async Task<AnalysisGraph> BuildAsync(string focusPath, MethodMapOptions options, CancellationToken cancellationToken)
@@ -92,6 +98,7 @@ namespace Xora.Analysis
                 builder.Graph.Notices.Add(new Notice(NoticeLevel.Info, $"Node limit ({options.MaxNodes}) reached. Expand individual nodes to explore further."));
             }
 
+            AccessResolver.Apply(builder.Graph.Nodes, sources, cancellationToken);
             builder.Graph.Counters["nodes"] = builder.Graph.Nodes.Count;
             builder.Graph.ElapsedMilliseconds = watch.ElapsedMilliseconds;
             return builder.Graph;
@@ -121,6 +128,7 @@ namespace Xora.Analysis
 
             // The anchor itself is not part of the fragment; the client already has it.
             builder.Graph.Nodes.RemoveAll(n => string.Equals(n.Id, path.Value, StringComparison.OrdinalIgnoreCase));
+            AccessResolver.Apply(builder.Graph.Nodes, sources, cancellationToken);
             builder.Graph.Counters["total"] = links.Select(l => l.Total).FirstOrDefault();
             builder.Graph.ElapsedMilliseconds = watch.ElapsedMilliseconds;
             return builder.Graph;

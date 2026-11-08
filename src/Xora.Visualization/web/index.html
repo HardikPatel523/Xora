@@ -4,21 +4,27 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'">
-  <title>Xora · Method Map</title>
+  <title>Xora</title>
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
-  <div id="cy" aria-label="Method Map graph"></div>
+  <div id="cy" aria-label="Xora map"></div>
   <!-- Structure Map: HTML code cards drawn over the graph canvas (pointer events pass through to the canvas) -->
   <div id="cards" class="cards" aria-hidden="true"></div>
   <div id="progress" class="progress" hidden></div>
 
   <!-- Floating toolbar -->
-  <div class="toolbar" role="toolbar" aria-label="Method Map tools">
+  <div class="toolbar" role="toolbar" aria-label="Xora tools">
     <button class="icon-btn" id="btn-back" title="Back (Alt+←)" disabled>
       <svg viewBox="0 0 16 16"><path d="M10 3.5 5.5 8 10 12.5"/></svg>
     </button>
-    <div class="crumb" id="crumb"><span class="brand">Xora</span><span class="crumb-mode" id="crumb-mode">Map</span><span id="crumb-title"></span></div>
+    <div class="crumb" id="crumb"><span class="brand">Xora</span>
+      <div class="tabs" role="tablist" aria-label="View">
+        <button role="tab" id="tab-deps" title="Dependencies: who uses it and what it uses">Dependencies</button>
+        <button role="tab" id="tab-flow" title="Flow: methods with their code, and what each one calls (S)">Flow</button>
+        <button role="tab" id="tab-rel" title="Relations: how several components relate to each other">Relations</button>
+      </div>
+      <span id="crumb-title"></span></div>
     <div class="divider"></div>
     <label class="search">
       <svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.25"/><path d="m10.2 10.2 3.3 3.3"/></svg>
@@ -35,20 +41,29 @@
     <button class="icon-btn" id="btn-center" title="Center on focus (C)">
       <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="2"/><circle cx="8" cy="8" r="5.5"/></svg>
     </button>
-    <button class="icon-btn" id="btn-structure" title="Structure map: methods with code (S)">
-      <svg viewBox="0 0 16 16"><rect x="1.75" y="2.25" width="5.5" height="4.5" rx="1"/><rect x="8.75" y="9.25" width="5.5" height="4.5" rx="1"/><path d="M3 4.5h2.5M10 11.5h2.5M4.5 6.75v4.75h4.25"/></svg>
-    </button>
     <button class="icon-btn" id="btn-layout" title="Switch layout: mind map / layered (L)">
       <svg viewBox="0 0 16 16"><rect x="1.75" y="6.25" width="3.5" height="3.5" rx="1"/><rect x="10.75" y="2.25" width="3.5" height="3.5" rx="1"/><rect x="10.75" y="10.25" width="3.5" height="3.5" rx="1"/><path d="M5.25 8c2.5 0 2.5-4 5.5-4M5.25 8c2.5 0 2.5 4 5.5 4"/></svg>
+    </button>
+    <button class="icon-btn" id="btn-snapshot" title="Copy the whole map as a high-resolution image (P)">
+      <svg viewBox="0 0 16 16"><path d="M2.5 5.5a1 1 0 0 1 1-1h1.8l1-1.5h3.4l1 1.5h1.8a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z"/><circle cx="8" cy="8.25" r="2.25"/></svg>
     </button>
     <button class="icon-btn" id="btn-panel" title="Details panel (D)">
       <svg viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M10 2.5v11"/></svg>
     </button>
   </div>
 
-  <!-- Expand / collapse handles for the selected node -->
-  <button class="handle" id="handle-up" hidden></button>
-  <button class="handle" id="handle-down" hidden></button>
+
+  <!-- Relations: the components to relate -->
+  <div class="relbar" id="relbar" hidden>
+    <span class="relbar-title">Components</span>
+    <div class="rel-chips" id="rel-chips"></div>
+    <div class="rel-add">
+      <input id="rel-input" type="text" placeholder="Add a class, table, form…" spellcheck="false" autocomplete="off">
+      <ul class="rel-suggest" id="rel-suggest" hidden></ul>
+    </div>
+    <span class="rel-count" id="rel-count"></span>
+    <button class="rel-clear" id="rel-clear" title="Remove all components">Clear</button>
+  </div>
 
   <!-- Notices and toasts -->
   <div class="notices" id="notices"></div>
@@ -77,7 +92,7 @@
     </div>
     <h1>Xora</h1>
     <p class="tagline">Visual Intelligence for X++ Developers</p>
-    <p class="hint">Right-click in the X++ editor and choose <b>Xora › Show Method Map</b>, <b>Show Element Map</b> or <b>Show Structure Map</b>,<br>or search for any class, table, form or method.</p>
+    <p class="hint">Right-click in the X++ editor and choose <b>Xora › Show in Xora</b>,<br>or search for any class, table, form or method.</p>
     <button class="primary" id="btn-empty-find">Find <kbd>Ctrl K</kbd></button>
   </section>
   <section class="state" id="state-error" hidden>

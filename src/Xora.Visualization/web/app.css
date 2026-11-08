@@ -141,7 +141,11 @@ svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width:
 .crumb { display: flex; align-items: baseline; gap: 6px; padding: 0 8px 0 4px; white-space: nowrap; min-width: 0; overflow: hidden; }
 .crumb .brand { font-weight: 650; letter-spacing: 0.02em; color: var(--accent); }
 .crumb-sep { color: var(--text-faint); }
-.crumb-mode { font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); padding: 2px 7px; border-radius: 999px; background: var(--surface-hover); }
+.crumb { align-items: center; }
+.tabs { display: inline-flex; padding: 2px; gap: 2px; border-radius: 8px; background: var(--surface-hover); }
+.tabs button { height: 22px; padding: 0 10px; border: none; border-radius: 6px; font-size: 11px; font-weight: 600; color: var(--text-muted); background: transparent; }
+.tabs button:hover { color: var(--text); background: transparent; }
+.tabs button.active { color: var(--accent); background: var(--surface-solid); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18); }
 .members { list-style: none; margin: 0; padding: 0; max-height: 260px; overflow: auto; }
 .members li { padding: 4px 8px; border-radius: 6px; font: 11.5px var(--mono); color: var(--text); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .members li:hover { background: var(--accent-soft); color: var(--accent); }
@@ -181,12 +185,15 @@ svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width:
 }
 @keyframes slide { to { left: 100%; } }
 
-/* Expand handles */
-.handle {
+/* Per-card expand/collapse handles (in the card layer; positioned with transform, centred with negative margins) */
+.xhandle {
   position: absolute;
-  z-index: 15;
-  width: 22px;
-  height: 22px;
+  left: 0;
+  top: 0;
+  z-index: 2;
+  width: 20px;
+  height: 20px;
+  margin: -10px 0 0 -10px;
   padding: 0;
   display: grid;
   place-items: center;
@@ -196,13 +203,22 @@ svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width:
   color: var(--text-muted);
   font-size: 13px;
   line-height: 1;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
-  transform: translate(-50%, -50%);
-  transition: color 120ms ease, border-color 120ms ease, transform 120ms ease;
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.22);
+  pointer-events: auto;
+  cursor: pointer;
+  transition: color 120ms ease, border-color 120ms ease, opacity 140ms ease;
 }
-.handle:hover { color: var(--accent); border-color: var(--accent); background: var(--surface-solid); transform: translate(-50%, -50%) scale(1.08); }
-.handle.busy { color: var(--accent); animation: pulse 0.9s ease-in-out infinite; }
+.xhandle:hover { color: var(--accent); border-color: var(--accent); background: var(--surface-solid); }
+.xhandle.collapse { color: var(--accent); }
+.xhandle.busy { color: var(--accent); animation: pulse 0.9s ease-in-out infinite; }
+.xhandle.faded { opacity: 0.25; }
+.xhandle.hidden { display: none; }
 @keyframes pulse { 50% { opacity: 0.4; } }
+
+/* Open Flow cards: the body can be selected and copied; only the header opens/closes the card. */
+.card-body { flex: none; display: flex; flex-direction: column; pointer-events: auto; cursor: default; }
+.card-code { user-select: text; cursor: text; }
+.card-code ::selection { background: var(--accent-soft); color: inherit; }
 
 /* Notices / toast */
 .notices { position: absolute; top: 58px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 6px; z-index: 18; max-width: min(640px, calc(100% - 360px)); }
@@ -389,9 +405,24 @@ body.panel-open .legend { right: 328px; }
 }
 
 /* Structure Map: HTML code cards over the canvas. Heights are computed in app.js (cardSize) from these metrics:
-   border 1px, head 34px, code lines 16px + 10px padding + 1px border, foot 22px; widths are set inline. Keep both in sync. */
+   border 1px, head 34px, owner line 22px (open method cards), code lines 16px + 10px padding + 1px border, foot 22px;
+   widths are set inline. Keep both in sync. */
 .cards { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; pointer-events: none; z-index: 1; }
-body:not(.mode-structure) .cards { display: none; }
+/* Dependencies cards (DEP in app.js): head 30px + sub 18px + border 2px; the left edge shows the relationship. */
+.card.dep .card-head { height: 30px; padding: 0 10px 0 9px; }
+.card.dep .card-sub { flex: none; height: 18px; padding: 0 12px 0 10px; font-size: 10.5px; line-height: 14px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card.dep { border-left-width: 3px; }
+.card.dep.rel-caller { border-left-color: var(--caller); }
+.card.dep.rel-callee { border-left-color: var(--callee); }
+.card.dep.rel-coc { border-left-color: var(--coc); }
+.card.dep.rel-handler { border-left-color: var(--handler); }
+.card.dep.rel-overrides, .card.dep.rel-overriddenBy { border-left-color: var(--override); border-left-style: dashed; }
+.card.dep.root { border-color: var(--accent); border-left-color: var(--accent); background: var(--card-root); box-shadow: 0 0 0 3px var(--accent-soft), 0 4px 16px rgba(0, 0, 0, 0.22); }
+.card.dep.root .name { color: var(--accent); }
+.card-badges .rel { font: 10px/16px var(--font); padding: 0 7px; border-radius: 999px; background: var(--surface-hover); color: var(--text-muted); }
+.card.dep.rel-coc .card-badges .rel { color: var(--coc); }
+.card.dep.rel-handler .card-badges .rel { color: var(--handler); }
+.card.dep.rel-overrides .card-badges .rel, .card.dep.rel-overriddenBy .card-badges .rel { color: var(--override); }
 body.mode-structure .legend { display: none; }
 .card {
   position: absolute;
@@ -425,11 +456,17 @@ body.mode-structure .legend { display: none; }
 .acc-implicit { color: var(--callee); opacity: 0.55; box-shadow: inset 0 0 0 1px currentColor; border: none; }
 .acc-kind { color: var(--accent); }
 .card-head .mod { flex: none; color: var(--code-kw); }
-.card-head .ret { flex: none; color: var(--text-muted); }
+/* The method name never shrinks; the return type and then the parameters give way with an ellipsis. */
+.card-head .ret { flex: none; max-width: 38%; overflow: hidden; text-overflow: ellipsis; color: var(--text-muted); }
 .card-head .sig { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.card-head .name { font-weight: 600; color: var(--text); }
-.card-head .owner-prefix { color: var(--text-faint); }
-.card-head .params { color: var(--text-faint); }
+.card-head .name { flex: none; font-weight: 600; color: var(--text); }
+.card-head .params { flex: 0 100 auto; min-width: 1.5em; overflow: hidden; text-overflow: ellipsis; margin-left: -6px; color: var(--text-faint); }
+.custom-dot { flex: none; align-self: center; width: 7px; height: 7px; margin: 0 2px; border-radius: 50%; border: 1.5px solid var(--accent); }
+.card-owner { flex: none; height: 22px; display: flex; align-items: center; gap: 6px; padding: 0 12px 0 26px; border-top: 1px solid var(--border); font-size: 10.5px; color: var(--text-muted); white-space: nowrap; overflow: hidden; }
+.card-owner .k { color: var(--text-faint); }
+.card-owner b { font: 600 11px var(--mono); color: var(--text); overflow: hidden; text-overflow: ellipsis; }
+.card-owner .sep { color: var(--text-faint); }
+.card-owner .mod-custom { color: var(--accent); }
 .card.root .card-head .sig { color: var(--text); font-weight: 600; }
 .card-badges { margin-left: auto; flex: none; display: flex; gap: 4px; padding-left: 8px; }
 .card-badges span { font: 10px/16px var(--font); padding: 0 7px; border-radius: 999px; background: var(--surface-hover); color: var(--text-muted); white-space: nowrap; }
@@ -453,3 +490,57 @@ body.mode-structure .legend { display: none; }
 .tk-num { color: var(--code-num); }
 .panel .facts { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; font-size: 11.5px; }
 .panel .facts span { color: var(--text-muted); }
+
+/* Relations: component bar under the toolbar, in-between cards, line details */
+.relbar {
+  position: absolute;
+  top: 58px;
+  left: 12px;
+  right: 336px;
+  z-index: 19;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(14px);
+}
+body:not(.panel-open) .relbar { right: 12px; }
+.relbar-title { font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); padding: 0 4px; }
+.rel-chips { display: contents; }
+.rel-chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 4px 0 6px; border-radius: 7px; background: var(--card-root); border: 1px solid var(--accent); font: 600 11.5px var(--mono); color: var(--text); }
+.rel-chip .k { font: 600 9.5px/15px var(--font); padding: 0 5px; border-radius: 4px; color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.rel-chip button { border: none; padding: 0 5px; height: 20px; color: var(--text-faint); font-size: 14px; line-height: 1; }
+.rel-chip button:hover { color: var(--error); background: transparent; }
+.rel-add { position: relative; flex: 1 1 200px; min-width: 180px; }
+.rel-add input { width: 100%; height: 26px; padding: 0 8px; font: inherit; color: var(--text); background: var(--surface-hover); border: 1px solid var(--border); border-radius: 7px; outline: none; }
+.rel-add input:focus { border-color: var(--accent); }
+.rel-suggest { position: absolute; top: 30px; left: 0; right: 0; z-index: 30; margin: 0; padding: 4px; list-style: none; max-height: 320px; overflow: auto; background: var(--surface-solid); border: 1px solid var(--border-strong); border-radius: 9px; box-shadow: var(--shadow); }
+.rel-suggest li { display: flex; align-items: baseline; gap: 8px; padding: 5px 8px; border-radius: 6px; cursor: pointer; white-space: nowrap; overflow: hidden; }
+.rel-suggest li.active, .rel-suggest li:hover { background: var(--accent-soft); }
+.rel-suggest li.empty { color: var(--text-faint); cursor: default; }
+.rel-suggest .m { font: 600 12px var(--mono); color: var(--text); }
+.rel-suggest .o { font-size: 11px; color: var(--text-muted); }
+.rel-suggest .k { margin-left: auto; font-size: 10.5px; color: var(--text-faint); }
+.rel-suggest .c { width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--accent); align-self: center; }
+.rel-count { font-size: 10.5px; color: var(--text-faint); }
+.rel-clear { height: 26px; padding: 0 10px; font-size: 11px; }
+body.mode-relations .notices { top: 104px; }
+body.mode-relations .legend { display: none; }
+.card.dep.rel-inBetween { border-style: dashed; border-left-style: solid; border-left-color: var(--text-faint); background: var(--surface-solid); }
+.card.dep.rel-inBetween .card-badges .rel { color: var(--text-muted); }
+.panel h2.rel-link span { color: var(--text-faint); }
+.rel-refs { list-style: none; margin: 0; padding: 0; max-height: 52vh; overflow: auto; }
+.rel-refs li { display: grid; grid-template-columns: 1fr auto; gap: 1px 8px; padding: 5px 6px; border-radius: 6px; font-size: 11px; color: var(--text-muted); }
+.rel-refs li.open { cursor: pointer; }
+.rel-refs li.open:hover { background: var(--accent-soft); }
+.rel-refs .src { font: 600 11px var(--mono); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rel-refs .ln { color: var(--text-faint); font-size: 10.5px; }
+.rel-refs .arrow { font: 11px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rel-refs .kind { font-size: 10px; color: var(--text-faint); }
+.rel-edge { cursor: pointer; border-radius: 6px; padding: 3px 4px; }
+.rel-edge:hover { background: var(--accent-soft); }

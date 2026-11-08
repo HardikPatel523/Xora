@@ -219,6 +219,23 @@ namespace Xora.XRef
             "FROM c JOIN dbo.Names t ON t.Id = c.TargetId JOIN dbo.Names s ON s.Id = c.SourceId JOIN dbo.Names a ON a.Id = c.AttrId " +
             "WHERE t.Path NOT LIKE N'/Classes/%Attribute' OPTION (FORCE ORDER);";
 
+        /// <summary>
+        /// References from one element (or its members) to another (or its members), for the Relations view's details.
+        /// Parameters: @s0.. / @sp0.. (source names and escaped "name/%" prefixes), @t0.. / @tp0.. (target), @max.
+        /// </summary>
+        public static string ReferencesBetween(int sources, int targets)
+        {
+            string Side(string exact, string prefix, int count) => string.Join(" UNION ", Enumerable.Range(0, count).Select(i =>
+                "SELECT Id, Path FROM dbo.Names WHERE Path = @" + exact + i +
+                " UNION SELECT Id, Path FROM dbo.Names WHERE Path LIKE @" + prefix + i + " ESCAPE N'\\'"));
+
+            return Preamble +
+                "WITH s AS (" + Side("s", "sp", sources) + "), t AS (" + Side("t", "tp", targets) + ") " +
+                "SELECT TOP (@max) s.Path AS SourcePath, t.Path AS TargetPath, r.Kind, MIN(r.Line) AS Line, COUNT(*) AS Refs " +
+                "FROM s JOIN dbo.[References] r ON r.SourceId = s.Id JOIN t ON t.Id = r.TargetId " +
+                "GROUP BY s.Path, t.Path, r.Kind ORDER BY s.Path, MIN(r.Line);";
+        }
+
         public const string NamesByPrefix =
             Preamble +
             "SELECT TOP (@max) n.Id, n.Path, n.ModuleId FROM dbo.Names n " +

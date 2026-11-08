@@ -243,6 +243,20 @@ namespace Xora.Tests
                 .Where(n => ElementOwner(n.Path) == n.Path && n.Path.Split('/').Last().StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
                 .Take(maxResults).ToList());
 
+        public Task<IReadOnlyList<XRefReference>> GetReferencesBetweenAsync(IReadOnlyCollection<string> sourceNames, IReadOnlyCollection<string> targetNames,
+            int maxResults, CancellationToken cancellationToken)
+        {
+            bool Matches(IReadOnlyCollection<string> set, string path) => set.Any(n => path == n || path.StartsWith(n + "/", StringComparison.OrdinalIgnoreCase));
+            IReadOnlyList<XRefReference> result = references
+                .Where(r => Matches(sourceNames, names[r.source - 1].Path) && Matches(targetNames, names[r.target - 1].Path))
+                .GroupBy(r => (s: names[r.source - 1].Path, t: names[r.target - 1].Path, r.kind))
+                .Select(g => new XRefReference { SourcePath = g.Key.s, TargetPath = g.Key.t, Kind = g.Key.kind, Line = g.Min(r => r.line), References = g.Count() })
+                .OrderBy(x => x.SourcePath).ThenBy(x => x.Line)
+                .Take(maxResults)
+                .ToList();
+            return Task.FromResult(result);
+        }
+
         private static string ElementOwner(string path)
         {
             var segments = path.Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries);

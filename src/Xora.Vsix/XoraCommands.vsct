@@ -43,73 +43,28 @@
     </Groups>
 
     <Buttons>
-      <Button guid="guidXoraCmdSet" id="cmdShowMethodMap" priority="0x0100" type="Button">
+      <!-- One entry point: the method under the caret (or the element) in the Dependencies view; Flow is a tab in the window. -->
+      <Button guid="guidXoraCmdSet" id="cmdShow" priority="0x0100" type="Button">
         <Parent guid="guidXoraCmdSet" id="XoraMenuGroup" />
         <Icon guid="ImageCatalogGuid" id="CallHierarchy" />
         <CommandFlag>IconIsMoniker</CommandFlag>
         <CommandFlag>AllowParams</CommandFlag>
         <Strings>
-          <ButtonText>Show Method Map</ButtonText>
-          <CanonicalName>.Xora.ShowMethodMap</CanonicalName>
-          <LocCanonicalName>.Xora.ShowMethodMap</LocCanonicalName>
+          <ButtonText>Show in Xora</ButtonText>
+          <CanonicalName>.Xora.Show</CanonicalName>
+          <LocCanonicalName>.Xora.Show</LocCanonicalName>
         </Strings>
       </Button>
-      <Button guid="guidXoraCmdSet" id="cmdShowMethodMapContext" priority="0x0100" type="Button">
+      <Button guid="guidXoraCmdSet" id="cmdShowContext" priority="0x0100" type="Button">
         <Parent guid="guidXoraCmdSet" id="XoraContextMenuGroup" />
         <Icon guid="ImageCatalogGuid" id="CallHierarchy" />
         <CommandFlag>IconIsMoniker</CommandFlag>
         <CommandFlag>DefaultInvisible</CommandFlag>
         <CommandFlag>DynamicVisibility</CommandFlag>
         <Strings>
-          <ButtonText>Show Method Map</ButtonText>
-          <CanonicalName>.Xora.ShowMethodMapFromEditor</CanonicalName>
-          <LocCanonicalName>.Xora.ShowMethodMapFromEditor</LocCanonicalName>
-        </Strings>
-      </Button>
-      <Button guid="guidXoraCmdSet" id="cmdShowElementMap" priority="0x0105" type="Button">
-        <Parent guid="guidXoraCmdSet" id="XoraMenuGroup" />
-        <Icon guid="ImageCatalogGuid" id="Hierarchy" />
-        <CommandFlag>IconIsMoniker</CommandFlag>
-        <CommandFlag>AllowParams</CommandFlag>
-        <Strings>
-          <ButtonText>Show Element Map</ButtonText>
-          <CanonicalName>.Xora.ShowElementMap</CanonicalName>
-          <LocCanonicalName>.Xora.ShowElementMap</LocCanonicalName>
-        </Strings>
-      </Button>
-      <Button guid="guidXoraCmdSet" id="cmdShowElementMapContext" priority="0x0105" type="Button">
-        <Parent guid="guidXoraCmdSet" id="XoraContextMenuGroup" />
-        <Icon guid="ImageCatalogGuid" id="Hierarchy" />
-        <CommandFlag>IconIsMoniker</CommandFlag>
-        <CommandFlag>DefaultInvisible</CommandFlag>
-        <CommandFlag>DynamicVisibility</CommandFlag>
-        <Strings>
-          <ButtonText>Show Element Map</ButtonText>
-          <CanonicalName>.Xora.ShowElementMapFromEditor</CanonicalName>
-          <LocCanonicalName>.Xora.ShowElementMapFromEditor</LocCanonicalName>
-        </Strings>
-      </Button>
-      <Button guid="guidXoraCmdSet" id="cmdShowStructureMap" priority="0x0108" type="Button">
-        <Parent guid="guidXoraCmdSet" id="XoraMenuGroup" />
-        <Icon guid="ImageCatalogGuid" id="Structure" />
-        <CommandFlag>IconIsMoniker</CommandFlag>
-        <CommandFlag>AllowParams</CommandFlag>
-        <Strings>
-          <ButtonText>Show Structure Map</ButtonText>
-          <CanonicalName>.Xora.ShowStructureMap</CanonicalName>
-          <LocCanonicalName>.Xora.ShowStructureMap</LocCanonicalName>
-        </Strings>
-      </Button>
-      <Button guid="guidXoraCmdSet" id="cmdShowStructureMapContext" priority="0x0108" type="Button">
-        <Parent guid="guidXoraCmdSet" id="XoraContextMenuGroup" />
-        <Icon guid="ImageCatalogGuid" id="Structure" />
-        <CommandFlag>IconIsMoniker</CommandFlag>
-        <CommandFlag>DefaultInvisible</CommandFlag>
-        <CommandFlag>DynamicVisibility</CommandFlag>
-        <Strings>
-          <ButtonText>Show Structure Map</ButtonText>
-          <CanonicalName>.Xora.ShowStructureMapFromEditor</CanonicalName>
-          <LocCanonicalName>.Xora.ShowStructureMapFromEditor</LocCanonicalName>
+          <ButtonText>Show in Xora</ButtonText>
+          <CanonicalName>.Xora.ShowFromEditor</CanonicalName>
+          <LocCanonicalName>.Xora.ShowFromEditor</LocCanonicalName>
         </Strings>
       </Button>
       <Button guid="guidXoraCmdSet" id="cmdFindMethod" priority="0x0110" type="Button">
@@ -138,9 +93,7 @@
 
   <VisibilityConstraints>
     <VisibilityItem guid="guidXoraCmdSet" id="XoraContextMenu" context="guidXppEditorUIContext" />
-    <VisibilityItem guid="guidXoraCmdSet" id="cmdShowMethodMapContext" context="guidXppEditorUIContext" />
-    <VisibilityItem guid="guidXoraCmdSet" id="cmdShowElementMapContext" context="guidXppEditorUIContext" />
-    <VisibilityItem guid="guidXoraCmdSet" id="cmdShowStructureMapContext" context="guidXppEditorUIContext" />
+    <VisibilityItem guid="guidXoraCmdSet" id="cmdShowContext" context="guidXppEditorUIContext" />
   </VisibilityConstraints>
 
   <Symbols>
@@ -158,14 +111,10 @@
       <IDSymbol name="XoraMenuToolsGroup" value="0x1102" />
       <IDSymbol name="XoraContextGroup" value="0x1103" />
       <IDSymbol name="XoraContextMenuGroup" value="0x1104" />
-      <IDSymbol name="cmdShowMethodMap" value="0x0100" />
+      <IDSymbol name="cmdShow" value="0x0100" />
       <IDSymbol name="cmdFindMethod" value="0x0101" />
       <IDSymbol name="cmdDiagnostics" value="0x0102" />
-      <IDSymbol name="cmdShowMethodMapContext" value="0x0103" />
-      <IDSymbol name="cmdShowElementMap" value="0x0104" />
-      <IDSymbol name="cmdShowElementMapContext" value="0x0105" />
-      <IDSymbol name="cmdShowStructureMap" value="0x0106" />
-      <IDSymbol name="cmdShowStructureMapContext" value="0x0107" />
+      <IDSymbol name="cmdShowContext" value="0x0103" />
     </GuidSymbol>
   </Symbols>
 </CommandTable>

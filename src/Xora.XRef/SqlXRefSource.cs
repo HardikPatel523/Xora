@@ -309,6 +309,35 @@ namespace Xora.XRef
             return result;
         }
 
+        public async Task<IReadOnlyList<XRefReference>> GetReferencesBetweenAsync(IReadOnlyCollection<string> sourceNames, IReadOnlyCollection<string> targetNames,
+            int maxResults, CancellationToken cancellationToken)
+        {
+            var sources = sourceNames.Where(n => !string.IsNullOrEmpty(n)).Distinct(StringComparer.OrdinalIgnoreCase).Take(10).ToList();
+            var targets = targetNames.Where(n => !string.IsNullOrEmpty(n)).Distinct(StringComparer.OrdinalIgnoreCase).Take(10).ToList();
+            var result = new List<XRefReference>();
+            if (sources.Count == 0 || targets.Count == 0)
+            {
+                return result;
+            }
+
+            await QueryAsync(XRefSql.ReferencesBetween(sources.Count, targets.Count), cmd =>
+            {
+                AddValues(cmd, "s", sources, SqlDbType.NVarChar, 450);
+                AddValues(cmd, "sp", sources.Select(n => XRefSql.EscapeLike(n) + "/%").ToList(), SqlDbType.NVarChar, 500);
+                AddValues(cmd, "t", targets, SqlDbType.NVarChar, 450);
+                AddValues(cmd, "tp", targets.Select(n => XRefSql.EscapeLike(n) + "/%").ToList(), SqlDbType.NVarChar, 500);
+                cmd.Parameters.Add("@max", SqlDbType.Int).Value = Math.Max(1, Math.Min(1000, maxResults));
+            }, r => result.Add(new XRefReference
+            {
+                SourcePath = r.GetString(0),
+                TargetPath = r.GetString(1),
+                Kind = (ReferenceKind)Convert.ToByte(r.GetValue(2)),
+                Line = r.IsDBNull(3) ? 0 : Convert.ToInt32(r.GetValue(3)),
+                References = Convert.ToInt32(r.GetValue(4)),
+            }), cancellationToken).ConfigureAwait(false);
+            return result;
+        }
+
         public async Task<IReadOnlyList<XRefCoLocatedAttribute>> GetElementHandlersAsync(string elementCodePath, IReadOnlyCollection<string> attributePaths, CancellationToken cancellationToken)
         {
             var index = await GetHandlerIndexAsync(attributePaths, cancellationToken).ConfigureAwait(false);

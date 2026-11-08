@@ -1,34 +1,41 @@
 ﻿using System;
 using System.ComponentModel.Design;
+using System.Linq;
 using Microsoft.VisualStudio.Shell;
 using Microsoft.VisualStudio.Threading;
 
 namespace Xora.Vsix
 {
     /// <summary>
-    /// Command wiring. <c>Xora.ShowMethodMap</c> and <c>Xora.Diagnostics</c> accept an argument, so they can be run
-    /// from the Command Window or automation, e.g. <c>Xora.ShowMethodMap /Classes/SalesFormLetter/Methods/run</c>.
+    /// Command wiring. <c>Xora.Show</c> and <c>Xora.Diagnostics</c> accept an argument, so they can be run from the
+    /// Command Window or automation, e.g. <c>Xora.Show /Classes/SalesFormLetter/Methods/run</c> or
+    /// <c>Xora.Show /Classes/SalesFormLetter flow</c>.
     /// </summary>
     internal static class CommandHandlers
     {
         public static void Register(XoraPackage package, OleMenuCommandService commands)
         {
             ThreadHelper.ThrowIfNotOnUIThread();
-            commands.AddCommand(Create(package, XoraIds.ShowMethodMap, args =>
-                string.IsNullOrWhiteSpace(args)
-                    ? package.Controller.ShowFromEditorAsync()
-                    : package.Controller.ShowMethodMapAsync(args.Trim())));
-            commands.AddCommand(Create(package, XoraIds.ShowMethodMapFromEditor, _ => package.Controller.ShowFromEditorAsync()));
-            commands.AddCommand(Create(package, XoraIds.ShowElementMap, args =>
-                string.IsNullOrWhiteSpace(args)
-                    ? package.Controller.ShowElementFromEditorAsync()
-                    : package.Controller.ShowMethodMapAsync(args.Trim())));
-            commands.AddCommand(Create(package, XoraIds.ShowElementMapFromEditor, _ => package.Controller.ShowElementFromEditorAsync()));
-            commands.AddCommand(Create(package, XoraIds.ShowStructureMap, args =>
-                string.IsNullOrWhiteSpace(args)
-                    ? package.Controller.ShowStructureFromEditorAsync()
-                    : package.Controller.ShowStructureMapAsync(args.Trim())));
-            commands.AddCommand(Create(package, XoraIds.ShowStructureMapFromEditor, _ => package.Controller.ShowStructureFromEditorAsync()));
+            // Xora.Show [path ...] [flow]: no argument uses the X++ editor (method under the caret, otherwise the element);
+            // one path opens Dependencies (or Flow with "flow"); two or more paths open Relations.
+            commands.AddCommand(Create(package, XoraIds.Show, args =>
+            {
+                var parts = (args ?? string.Empty).Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                var flow = parts.Any(p => string.Equals(p, "flow", StringComparison.OrdinalIgnoreCase));
+                var paths = parts.Where(p => !string.Equals(p, "flow", StringComparison.OrdinalIgnoreCase)).ToList();
+                if (paths.Count == 0)
+                {
+                    return package.Controller.ShowFromEditorAsync();
+                }
+
+                if (paths.Count > 1)
+                {
+                    return package.Controller.ShowRelationsAsync(paths);
+                }
+
+                return flow ? package.Controller.ShowStructureMapAsync(paths[0]) : package.Controller.ShowMethodMapAsync(paths[0]);
+            }));
+            commands.AddCommand(Create(package, XoraIds.ShowFromEditor, _ => package.Controller.ShowFromEditorAsync()));
             commands.AddCommand(Create(package, XoraIds.FindMethod, _ => package.Controller.ShowFinderAsync()));
             commands.AddCommand(Create(package, XoraIds.Diagnostics, async args =>
             {

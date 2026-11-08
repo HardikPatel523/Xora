@@ -155,6 +155,53 @@ namespace Xora.Tests
         }
 
         [TestMethod]
+        public void Parses_RelationsAndRelationDetail()
+        {
+            Assert.IsTrue(BridgeProtocol.TryParse("{\"type\":\"relations\",\"ids\":[\"/Tables/CustTable\",\"/Classes/SalesFormLetter/Methods/run\"]}", out var m, out _));
+            CollectionAssert.AreEqual(new[] { "/Tables/CustTable", "/Classes/SalesFormLetter/Methods/run" }, m.Ids.ToArray());
+
+            Assert.IsTrue(BridgeProtocol.TryParse("{\"type\":\"relationDetail\",\"id\":\"/Classes/A\",\"target\":\"/Tables/B\",\"requestId\":7}", out var d, out _));
+            Assert.AreEqual("/Classes/A", d.Id);
+            Assert.AreEqual("/Tables/B", d.TargetId);
+            Assert.AreEqual(7, d.RequestId);
+        }
+
+        [DataTestMethod]
+        [DataRow("{\"type\":\"relations\"}")]
+        [DataRow("{\"type\":\"relations\",\"ids\":[]}")]
+        [DataRow("{\"type\":\"relations\",\"ids\":\"/Tables/A\"}")]
+        [DataRow("{\"type\":\"relations\",\"ids\":[\"/Tables/A\",5]}")]
+        [DataRow("{\"type\":\"relations\",\"ids\":[\"/Tables/A\",\"C:\\\\Windows\"]}")]
+        [DataRow("{\"type\":\"relations\",\"ids\":[[\"/Tables/A\"]]}")]
+        [DataRow("{\"type\":\"relationDetail\",\"id\":\"/Classes/A\"}")]
+        [DataRow("{\"type\":\"relationDetail\",\"id\":\"/Classes/A\",\"target\":\"'; DROP TABLE Names--\"}")]
+        public void Rejects_InvalidRelationsMessages(string json)
+        {
+            Assert.IsFalse(BridgeProtocol.TryParse(json, out _, out var error));
+            Assert.IsNotNull(error);
+        }
+
+        [TestMethod]
+        public void Rejects_MoreThanTwentyComponents()
+        {
+            var ids = string.Join(",", Enumerable.Range(0, BridgeProtocol.MaxComponents + 1).Select(i => "\"/Tables/T" + i + "\""));
+            Assert.IsFalse(BridgeProtocol.TryParse("{\"type\":\"relations\",\"ids\":[" + ids + "]}", out _, out _));
+        }
+
+        [TestMethod]
+        public void GraphPayload_IncludesAccess()
+        {
+            var graph = new AnalysisGraph { FocusId = "/Classes/A/Methods/b" };
+            graph.Nodes.Add(new GraphNode { Id = "/Classes/A/Methods/b", Label = "b", Access = "protected" });
+            graph.Nodes.Add(new GraphNode { Id = "/Classes/A/Methods/c", Label = "c", Access = string.Empty });
+
+            var nodes = (List<Dictionary<string, object>>)GraphPayload.Create("graph", graph)["nodes"];
+
+            Assert.AreEqual("protected", nodes[0]["access"]);
+            Assert.AreEqual(string.Empty, nodes[1]["access"]);
+        }
+
+        [TestMethod]
         public void StructurePayload_UsesClientNames()
         {
             var map = new StructureMap { FocusId = "/Classes/A", SelectedId = "/Classes/A/Methods/run" };

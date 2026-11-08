@@ -4,13 +4,13 @@
   different extension, so upgrades would stop working.
     Id:        Xora.XppDeveloperIntelligence.00d1acd9-cd1d-409c-8f2f-b402bc12334f
     Publisher: temporary development value until the final publisher identity is approved.
-  Identity/@Version must be numeric (System.Version); the product version is 0.3.1-preview.
+  Identity/@Version must be numeric (System.Version); the product version is 0.6.0-preview.
 -->
 <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011" xmlns:d="http://schemas.microsoft.com/developer/vsx-schema-design/2011">
   <Metadata>
-    <Identity Id="Xora.XppDeveloperIntelligence.00d1acd9-cd1d-409c-8f2f-b402bc12334f" Version="0.3.1" Language="en-US" Publisher="Xora (development build - publisher TBD)" />
+    <Identity Id="Xora.XppDeveloperIntelligence.00d1acd9-cd1d-409c-8f2f-b402bc12334f" Version="0.6.0" Language="en-US" Publisher="Xora (development build - publisher TBD)" />
     <DisplayName>Xora — X++ Developer Intelligence</DisplayName>
-    <Description xml:space="preserve">Visual Intelligence for X++ Developers. Interactive Method Map for Dynamics 365 Finance &amp; Operations: callers, calls, Chain of Command wrappers, event handlers and overrides from your local cross-reference database. 0.3.1-preview — runs entirely locally, no telemetry.</Description>
+    <Description xml:space="preserve">Visual Intelligence for X++ Developers. Dependencies and Flow views for Dynamics 365 Finance &amp; Operations: callers, calls, Chain of Command wrappers, event handlers, overrides, element dependencies, code flow and relations between components from your local cross-reference database. 0.6.0-preview — runs entirely locally, no telemetry.</Description>
     <Icon>Resources\XoraIcon.png</Icon>
     <PreviewImage>Resources\XoraIcon.png</PreviewImage>
     <Tags>X++, Dynamics 365, Finance and Operations, D365FO, Supply Chain Management, call graph, method map, code navigation</Tags>

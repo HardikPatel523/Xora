@@ -98,7 +98,7 @@ namespace Xora.Vsix
             }
             catch (Exception ex) when (!(ex is OutOfMemoryException))
             {
-                await ReportErrorAsync("Could not build the Method Map", ex);
+                await ReportErrorAsync("Could not build the dependencies", ex);
             }
         }
 
@@ -134,7 +134,7 @@ namespace Xora.Vsix
             }
             catch (Exception ex) when (!(ex is OutOfMemoryException))
             {
-                await ReportErrorAsync("Could not build the Element Map", ex);
+                await ReportErrorAsync("Could not build the dependencies", ex);
             }
         }
 
@@ -185,51 +185,11 @@ namespace Xora.Vsix
             }
             catch (Exception ex) when (!(ex is OutOfMemoryException))
             {
-                await ReportErrorAsync("Could not build the Structure Map", ex);
+                await ReportErrorAsync("Could not build the flow", ex);
             }
         }
 
-        /// <summary>Shows the Structure Map for the method under the caret, or for the element open in the X++ editor.</summary>
-        public async Task ShowStructureFromEditorAsync()
-        {
-            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
-            var snapshot = EditorAccess.GetActiveSnapshot();
-            var context = EditorAccess.GetXppContext(snapshot);
-            XoraLog.Info("Editor context (structure): " + (context?.ToString() ?? "no X++ editor"));
-            if (context == null || (context.CandidatePaths.Count == 0 && context.ElementCandidates.Count == 0))
-            {
-                await ShowFinderAsync(context == null ? "No X++ editor is active. Search for a class, table or method." : "Could not determine the element in this editor. Search for it instead.");
-                return;
-            }
-
-            var candidates = context.CandidatePaths.Count > 0 ? context.CandidatePaths : context.ElementCandidates;
-            var path = candidates[0];
-            try
-            {
-                var current = await GetSessionAsync(CancellationToken.None);
-                if (current.Status.Available)
-                {
-                    foreach (var candidate in candidates)
-                    {
-                        var parsed = ElementPath.Parse(candidate);
-                        var names = parsed.IsMethod ? new[] { candidate } : ElementKinds.XRefNamesFor(parsed);
-                        if ((await current.Xref.ResolveAsync(names, CancellationToken.None)).Count > 0)
-                        {
-                            path = candidate;
-                            break;
-                        }
-                    }
-                }
-            }
-            catch (Exception ex) when (ex is SqlException || ex is InvalidOperationException)
-            {
-                XoraLog.Warn("Could not resolve editor context candidates: " + ex.Message);
-            }
-
-            await ShowStructureMapAsync(path);
-        }
-
-        /// <summary>Shows the Element Map for the class/table/form open in the X++ editor; falls back to the finder.</summary>
+        /// <summary>Shows the Dependencies of the class/table/form open in the X++ editor; falls back to the finder.</summary>
         public async Task ShowElementFromEditorAsync()
         {
             await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
@@ -267,7 +227,10 @@ namespace Xora.Vsix
             await ShowMethodMapAsync(path);
         }
 
-        /// <summary>Shows the map for the X++ method under the caret; falls back to the method finder.</summary>
+        /// <summary>
+        /// "Show in Xora": Dependencies of the X++ method under the caret, or of the class/table/form when the caret is
+        /// not inside a method; falls back to the finder without an X++ editor.
+        /// </summary>
         public async Task ShowFromEditorAsync()
         {
             await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
@@ -275,12 +238,15 @@ namespace Xora.Vsix
             var context = EditorAccess.GetXppContext(snapshot);
             XoraLog.Info("Editor context: " + (context?.ToString() ?? "no X++ editor (content type " + (snapshot?.ContentType ?? "none") + ")"));
 
-            if (context == null || context.CandidatePaths.Count == 0)
+            if (context == null)
             {
-                var reason = context == null
-                    ? "No X++ editor is active. Search for a method instead."
-                    : "Place the caret inside an X++ method, or search for one.";
-                await ShowFinderAsync(reason);
+                await ShowFinderAsync("No X++ editor is active. Search for a class, table, form or method.");
+                return;
+            }
+
+            if (context.CandidatePaths.Count == 0)
+            {
+                await ShowElementFromEditorAsync();
                 return;
             }
 
@@ -380,10 +346,10 @@ namespace Xora.Vsix
                 await ShowMethodMapAsync(arguments.Substring(4).Trim());
                 report.AppendLine("Map requested for " + arguments.Substring(4).Trim());
             }
-            else if (arguments.StartsWith("structure ", StringComparison.OrdinalIgnoreCase))
+            else if (arguments.StartsWith("flow ", StringComparison.OrdinalIgnoreCase))
             {
-                await ShowStructureMapAsync(arguments.Substring(10).Trim());
-                report.AppendLine("Structure Map requested for " + arguments.Substring(10).Trim());
+                await ShowStructureMapAsync(arguments.Substring(5).Trim());
+                report.AppendLine("Flow requested for " + arguments.Substring(5).Trim());
             }
 
             var text = report.ToString();
@@ -429,7 +395,7 @@ namespace Xora.Vsix
             var window = await package.ShowToolWindowAsync(typeof(MethodMapToolWindow), 0, true, package.DisposalToken) as MethodMapToolWindow;
             if (window == null)
             {
-                throw new InvalidOperationException("Cannot create the Xora Method Map window.");
+                throw new InvalidOperationException("Cannot create the Xora window.");
             }
 
             if (view == null)
@@ -504,6 +470,12 @@ namespace Xora.Vsix
                 case "calls":
                     _ = package.JoinableTaskFactory.RunAsync(() => LoadStructureCallsAsync(message));
                     break;
+                case "relations":
+                    _ = package.JoinableTaskFactory.RunAsync(() => ShowRelationsAsync(message.Ids));
+                    break;
+                case "relationDetail":
+                    _ = package.JoinableTaskFactory.RunAsync(() => LoadRelationDetailAsync(message));
+                    break;
                 case "open":
                     _ = package.JoinableTaskFactory.RunAsync(() => OpenAsync(message));
                     break;
@@ -543,6 +515,107 @@ namespace Xora.Vsix
                 await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
                 Post(new Dictionary<string, object> { ["type"] = "fragment", ["anchor"] = message.Id, ["dir"] = dir, ["nodes"] = new object[0], ["edges"] = new object[0], ["error"] = Describe(ex) });
                 XoraLog.Error("Expand failed for " + message.Id, ex);
+            }
+        }
+
+        /// <summary>Relations view: how the given components (element or method paths) relate, directly or through one element.</summary>
+        public async Task ShowRelationsAsync(IReadOnlyList<string> paths)
+        {
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+            await EnsureViewAsync();
+            var valid = (paths ?? new string[0]).Where(ElementPath.IsValid).ToList();
+            if (valid.Count == 0)
+            {
+                Post(Status("error", "No components", "Add classes, tables, forms or other elements to see how they relate."));
+                return;
+            }
+
+            focusCts.Cancel();
+            focusCts = new CancellationTokenSource();
+            var token = focusCts.Token;
+            Post(new Dictionary<string, object> { ["type"] = "loading", ["text"] = "Relations · " + valid.Count + " components" });
+            try
+            {
+                var current = await GetSessionAsync(token);
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(token);
+                if (!current.Status.Available)
+                {
+                    PostXRefUnavailable(current);
+                    return;
+                }
+
+                var options = package.Options.ToMethodMapOptions();
+                var watch = Stopwatch.StartNew();
+                var graph = await Task.Run(() => current.RelationsService.BuildAsync(valid, options, token), token);
+                Remember(graph);
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(token);
+                Post(GraphPayload.Create("graph", graph, source: current.Xref.Description));
+                XoraLog.Info($"Relations {string.Join(", ", valid.Select(p => ElementPath.Parse(p).ElementName))}: {graph.Nodes.Count} nodes, {graph.Edges.Count} edges, engine {graph.ElapsedMilliseconds} ms, total {watch.ElapsedMilliseconds} ms");
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex) when (!(ex is OutOfMemoryException))
+            {
+                await ReportErrorAsync("Could not build the relations", ex);
+            }
+        }
+
+        private async Task LoadRelationDetailAsync(BridgeMessage message)
+        {
+            List<Dictionary<string, object>> items = null;
+            string error = null;
+            try
+            {
+                var current = await GetSessionAsync(package.DisposalToken);
+                var references = await Task.Run(() => current.RelationsService.GetReferencesAsync(message.Id, message.TargetId, 200, package.DisposalToken));
+                items = references.Select(r => new Dictionary<string, object>
+                {
+                    ["source"] = r.SourcePath,
+                    ["target"] = r.TargetPath,
+                    ["kind"] = ReferenceKindName(r.Kind),
+                    ["line"] = r.Line,
+                    ["refs"] = r.References,
+                }).ToList();
+                XoraLog.Info($"Relation detail {message.Id} -> {message.TargetId}: {items.Count} references");
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            catch (Exception ex) when (!(ex is OutOfMemoryException))
+            {
+                error = Describe(ex);
+                XoraLog.Error("Relation detail failed", ex);
+            }
+
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+            Post(new Dictionary<string, object>
+            {
+                ["type"] = "relationDetail",
+                ["requestId"] = message.RequestId,
+                ["from"] = message.Id,
+                ["to"] = message.TargetId,
+                ["items"] = (object)items ?? new object[0],
+                ["error"] = error,
+            });
+        }
+
+        private static string ReferenceKindName(ReferenceKind kind)
+        {
+            switch (kind)
+            {
+                case ReferenceKind.MethodCall: return "call";
+                case ReferenceKind.TypeReference: return "type";
+                case ReferenceKind.InterfaceImplementation: return "implements";
+                case ReferenceKind.ClassExtended: return "extends";
+                case ReferenceKind.Attribute: return "attribute";
+                case ReferenceKind.MethodOverride: return "override";
+                case ReferenceKind.Property: return "property";
+                case ReferenceKind.TestCall:
+                case ReferenceKind.TestHelperCall: return "test call";
+                case ReferenceKind.Tag: return "tag";
+                default: return "reference";
             }
         }
 
@@ -616,7 +689,7 @@ namespace Xora.Vsix
                     var watch = Stopwatch.StartNew();
                     var query = message.Query.Trim();
 
-                    // A plain name lists matching elements first (Element Map), then methods (Method Map).
+                    // A plain name lists matching elements first, then methods.
                     if (query.IndexOf('.') < 0 && query.IndexOf(':') < 0)
                     {
                         var elements = await Task.Run(() => current.Xref.SearchElementsAsync(query, 12, token), token);
@@ -636,7 +709,7 @@ namespace Xora.Vsix
                                     ["type"] = "element",
                                     ["label"] = element.ElementName,
                                     ["owner"] = element.ElementKindDisplay,
-                                    ["kind"] = "Element Map",
+                                    ["kind"] = "Element",
                                     ["module"] = result.r.Module,
                                     ["custom"] = current.Catalog.IsCustom(result.r.Module),
                                 });
@@ -732,11 +805,13 @@ namespace Xora.Vsix
                     var environment = EnvironmentDetector.Detect(overrides);
                     var catalog = ModelCatalog.Load(environment.MetadataRoots);
                     var locator = new ElementFileLocator(catalog);
+                    var sources = new MetadataSourceProvider(locator); // shared: Dependencies and Flow use one parsed-file cache
                     var xref = new SqlXRefSource(environment.XRefServer ?? string.Empty, environment.XRefDatabase ?? string.Empty, timeout);
                     var status = environment.HasXRef
                         ? await xref.GetStatusAsync(cancellationToken)
                         : new XRefStatus { Available = false, Error = "No cross-reference database is configured for the active D365 development configuration." };
                     XoraLog.Info($"Session: {environment}; packages={catalog.Packages.Count}; xref available={status.Available} schema={status.SchemaVersion}; {watch.ElapsedMilliseconds} ms");
+                    var elementService = new ElementMapService(xref, catalog);
                     return new Session
                     {
                         Signature = signature,
@@ -745,9 +820,10 @@ namespace Xora.Vsix
                         Locator = locator,
                         Xref = xref,
                         Status = status,
-                        Service = new MethodMapService(xref, catalog, new MetadataMethodProvider(locator)),
-                        ElementService = new ElementMapService(xref, catalog),
-                        StructureService = new StructureMapService(xref, catalog, new MetadataSourceProvider(locator)),
+                        Service = new MethodMapService(xref, catalog, new MetadataMethodProvider(locator), sources),
+                        ElementService = elementService,
+                        StructureService = new StructureMapService(xref, catalog, sources),
+                        RelationsService = new RelationsService(elementService, xref, catalog),
                     };
                 }, cancellationToken);
                 return session;
@@ -800,6 +876,8 @@ namespace Xora.Vsix
             public MethodMapService Service { get; set; }
 
             public ElementMapService ElementService { get; set; }
+
+            public RelationsService RelationsService { get; set; }
 
             public StructureMapService StructureService { get; set; }
         }

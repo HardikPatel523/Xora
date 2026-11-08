@@ -36,6 +36,12 @@ namespace Xora.Visualization
 
         /// <summary>For <c>calls</c>: the page's card instance the calls are loaded for (echoed back).</summary>
         public int Instance { get; set; }
+
+        /// <summary>For <c>relations</c>: the components (element or method paths), 1 to <see cref="BridgeProtocol.MaxComponents"/>.</summary>
+        public IReadOnlyList<string> Ids { get; set; } = new string[0];
+
+        /// <summary>For <c>relationDetail</c>: the dependency end of the link (<see cref="Id"/> is the dependent end).</summary>
+        public string TargetId { get; set; }
     }
 
     /// <summary>
@@ -43,20 +49,23 @@ namespace Xora.Visualization
     /// untrusted: unknown types, malformed ids and out-of-range values are rejected.
     /// <list type="bullet">
     /// <item>page → VS: ready, expand{id,dir,offset}, open{id,module?,line?,callTarget?}, focus{id,view?}, calls{id,instance},
-    /// search{query,requestId}, findMethod, log{text}</item>
-    /// <item>VS → page: theme, graph, fragment, structure, structureCalls, searchResult, status, showFinder</item>
+    /// relations{ids}, relationDetail{id,target,requestId}, search{query,requestId}, findMethod, log{text}</item>
+    /// <item>VS → page: theme, graph, fragment, structure, structureCalls, relationDetail, searchResult, status, showFinder</item>
     /// </list>
     /// </summary>
     public static class BridgeProtocol
     {
         public const int MaxMessageLength = 8 * 1024;
 
+        /// <summary>Most components accepted by <c>relations</c>.</summary>
+        public const int MaxComponents = 20;
+
         /// <summary>The only <c>view</c> value accepted on <c>focus</c>.</summary>
         public const string StructureView = "structure";
 
         private static readonly HashSet<string> Types = new HashSet<string>(StringComparer.Ordinal)
         {
-            "ready", "expand", "open", "focus", "calls", "search", "findMethod", "log",
+            "ready", "expand", "open", "focus", "calls", "relations", "relationDetail", "search", "findMethod", "log",
         };
 
         public static bool TryParse(string json, out BridgeMessage message, out string error)
@@ -148,6 +157,33 @@ namespace Xora.Visualization
                     }
 
                     message.Instance = instance.Value;
+                    break;
+
+                case "relations":
+                    if (!(data.TryGetValue("ids", out var rawIds) && rawIds is object[] list) || list.Length == 0 || list.Length > MaxComponents ||
+                        !list.All(x => x is string s && ElementPath.IsValid(s)))
+                    {
+                        error = "invalid ids";
+                        return false;
+                    }
+
+                    message.Ids = list.Cast<string>().ToList();
+                    break;
+
+                case "relationDetail":
+                    if (!ReadId(data, message, ref error))
+                    {
+                        return false;
+                    }
+
+                    if (!(data.TryGetValue("target", out var target) && target is string targetId && ElementPath.IsValid(targetId)))
+                    {
+                        error = "invalid target";
+                        return false;
+                    }
+
+                    message.TargetId = targetId;
+                    message.RequestId = ReadInt(data, "requestId", 0, int.MaxValue) ?? 0;
                     break;
 
                 case "search":
@@ -291,6 +327,7 @@ namespace Xora.Visualization
                 ["category"] = node.Category,
                 ["count"] = node.Count,
                 ["collapsed"] = node.Collapsed,
+                ["access"] = node.Access,
             };
             if (node.More != null)
             {

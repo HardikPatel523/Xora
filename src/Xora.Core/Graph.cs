@@ -13,6 +13,9 @@ namespace Xora.Core
         OverriddenBy,
         Overrides,
         More,
+
+        /// <summary>Relations view: an element that connects two or more of the entered components.</summary>
+        InBetween,
     }
 
     /// <summary>Kind of a drawn relationship. Edges always point from the referencing method to the referenced one.</summary>
@@ -102,6 +105,12 @@ namespace Xora.Core
 
         /// <summary>True for category nodes that start collapsed.</summary>
         public bool Collapsed { get; set; }
+
+        /// <summary>
+        /// Method nodes: the access modifier written in the source (public, protected, private, internal), an empty string
+        /// when the source has none (public by default), or null when the source was not found.
+        /// </summary>
+        public string Access { get; set; }
     }
 
     public sealed class MorePage

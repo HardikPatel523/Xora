@@ -18,23 +18,19 @@ namespace Xora.Vsix
 
         public static readonly Guid CommandSet = new Guid(CommandSetString);
 
-        public const int ShowMethodMap = 0x0100;
+        public const int Show = 0x0100;
         public const int FindMethod = 0x0101;
         public const int Diagnostics = 0x0102;
-        public const int ShowMethodMapFromEditor = 0x0103;
-        public const int ShowElementMap = 0x0104;
-        public const int ShowElementMapFromEditor = 0x0105;
-        public const int ShowStructureMap = 0x0106;
-        public const int ShowStructureMapFromEditor = 0x0107;
+        public const int ShowFromEditor = 0x0103;
 
-        public const string Version = "0.3.1-preview";
+        public const string Version = "0.6.0-preview";
     }
 
     [PackageRegistration(UseManagedResourcesOnly = true, AllowsBackgroundLoading = true)]
     [InstalledProductRegistration("Xora — X++ Developer Intelligence", "Visual Intelligence for X++ Developers", XoraIds.Version)]
     [ProvideMenuResource("Menus.ctmenu", 1)]
     [ProvideToolWindow(typeof(MethodMapToolWindow), Style = VsDockStyle.MDI, MultiInstances = false)]
-    [ProvideOptionPage(typeof(XoraOptions), "Xora", "Method Map", 0, 0, true)]
+    [ProvideOptionPage(typeof(XoraOptions), "Xora", "General", 0, 0, true)]
     [ProvideUIContextRule(XoraIds.XppEditorUIContextString,
         name: "Xora: X++ editor active",
         expression: "Xpp",

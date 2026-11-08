@@ -38,11 +38,11 @@ The classic VSIX project (`src/Xora.Vsix/Xora.Vsix.csproj`) may show limited Int
 ## Useful commands inside Visual Studio (Command Window)
 
 ```
-Xora.ShowMethodMap /Classes/SalesFormLetter/Methods/run
-Xora.ShowElementMap /Tables/CustTable
-Xora.ShowStructureMap /Classes/SalesFormLetter
-Xora.ShowStructureMap /Classes/SalesFormLetter/Methods/run
-Xora.Diagnostics structure /Forms/CustTable
+Xora.Show /Classes/SalesFormLetter/Methods/run          (Dependencies of a method)
+Xora.Show /Tables/CustTable                             (Dependencies of an element)
+Xora.Show /Classes/SalesFormLetter flow                 (Flow)
+Xora.Show /Tables/CustTable /Tables/SalesTable /Classes/SalesFormLetter   (Relations: two or more paths)
+Xora.Diagnostics flow /Forms/CustTable
 Xora.Diagnostics
 Xora.Diagnostics navigate /Tables/CustTable/Methods/insert
 ```

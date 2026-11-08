@@ -106,6 +106,23 @@ namespace Xora.Core
         public int References { get; set; }
     }
 
+    /// <summary>References from one element (or its members) to another, aggregated per source/target path and kind.</summary>
+    public sealed class XRefReference
+    {
+        /// <summary>Referencing path, e.g. <c>/Classes/SalesFormLetter/Methods/run</c> or a metadata path.</summary>
+        public string SourcePath { get; set; }
+
+        /// <summary>Referenced path, e.g. <c>/Tables/SalesLine</c> or <c>/Tables/SalesLine/Methods/find</c>.</summary>
+        public string TargetPath { get; set; }
+
+        public ReferenceKind Kind { get; set; }
+
+        /// <summary>First line of the reference in the source's X++ code (0 for metadata).</summary>
+        public int Line { get; set; }
+
+        public int References { get; set; }
+    }
+
     public sealed class XRefModule
     {
         public short Id { get; set; }
@@ -194,6 +211,13 @@ namespace Xora.Core
 
         /// <summary>Elements (classes, tables, forms, entities, …) whose name starts with <paramref name="prefix"/>.</summary>
         Task<IReadOnlyList<XRefName>> SearchElementsAsync(string prefix, int maxResults, CancellationToken cancellationToken);
+
+        /// <summary>
+        /// References from the element named by <paramref name="sourceNames"/> (or its members) to the element named by
+        /// <paramref name="targetNames"/> (or its members), aggregated per source path, target path and kind.
+        /// </summary>
+        Task<IReadOnlyList<XRefReference>> GetReferencesBetweenAsync(IReadOnlyCollection<string> sourceNames, IReadOnlyCollection<string> targetNames,
+            int maxResults, CancellationToken cancellationToken);
     }
 
     /// <summary>Classifies modules (packages) as custom or Microsoft and identifies test models.</summary>

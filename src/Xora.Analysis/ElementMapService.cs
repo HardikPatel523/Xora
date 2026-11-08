@@ -149,6 +149,29 @@ namespace Xora.Analysis
             return graph;
         }
 
+        /// <summary>
+        /// Everything related to an element, by category key (the same lists the Element Map groups), without touching the
+        /// Element Map's paging cache. Used by the Relations view.
+        /// </summary>
+        public async Task<RelatedElements> GetRelatedAsync(string elementPath, MethodMapOptions options, CancellationToken cancellationToken)
+        {
+            options = (options ?? new MethodMapOptions()).Normalize();
+            var element = ElementPath.Parse(ElementPath.Parse(elementPath).ElementRootPath);
+            var modules = (await xref.GetModulesAsync(cancellationToken).ConfigureAwait(false)).ToDictionary(m => m.Id, m => m.Name);
+            var resolved = await xref.ResolveAsync(ElementKinds.XRefNamesFor(element), cancellationToken).ConfigureAwait(false);
+            var result = new RelatedElements { ElementId = element.Value, Module = resolved.Values.Select(n => n.Module).FirstOrDefault(m => m != null), Found = resolved.Count > 0 };
+            if (!result.Found)
+            {
+                return result;
+            }
+
+            var items = await CollectAsync(element, resolved.Keys.ToList(), modules, options, cancellationToken).ConfigureAwait(false);
+            result.ByCategory = items.ToDictionary(
+                pair => pair.Key,
+                pair => (IReadOnlyList<RelatedElement>)pair.Value.Select(i => new RelatedElement { Id = i.Id, Module = i.Module, References = i.References, IsCustom = i.IsCustom }).ToList());
+            return result;
+        }
+
         /// <summary>Next page of a category of the current Element Map.</summary>
         public async Task<AnalysisGraph> PageAsync(string elementPath, string categoryId, int offset, MethodMapOptions options, CancellationToken cancellationToken)
         {
@@ -391,6 +414,31 @@ namespace Xora.Analysis
 
             public bool IsCustom { get; set; }
         }
+    }
+
+    /// <summary>The related elements of one element, by Element Map category key.</summary>
+    public sealed class RelatedElements
+    {
+        public string ElementId { get; set; }
+
+        public string Module { get; set; }
+
+        /// <summary>False when the element is not in the cross-reference database.</summary>
+        public bool Found { get; set; }
+
+        public IReadOnlyDictionary<string, IReadOnlyList<RelatedElement>> ByCategory { get; set; } = new Dictionary<string, IReadOnlyList<RelatedElement>>();
+    }
+
+    public sealed class RelatedElement
+    {
+        /// <summary>Element id, e.g. <c>/Tables/SalesLine</c>.</summary>
+        public string Id { get; set; }
+
+        public string Module { get; set; }
+
+        public int References { get; set; }
+
+        public bool IsCustom { get; set; }
     }
 
     public sealed class CategoryDefinition

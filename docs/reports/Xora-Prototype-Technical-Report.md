@@ -10,6 +10,110 @@
 
 ---
 
+## 0i. Update 11: Relations view (2026-11-08, 0.6.0)
+
+**What it does:** a third tab, **Relations**, shows how a set of components relate.
+- **Entering components:** search box with autocomplete; the finder (Ctrl+K) adds too while Relations is open; methods count as their element. Up to 20 components; the current element seeds the list.
+- **What it shows:** direct links between the components, plus up to 8 "in-between" elements that connect two or more of them.
+- **Lines:** coloured by kind and labelled from the dependent's side ("relation to", "uses", "form uses", "extends", "CoC extension of", "handles events of"…) with the reference count.
+- **Clicking a line** lists the individual references (method · line → member · kind); clicking a code reference opens it at that line.
+- **Panels:** a component panel offers Remove, Dependencies and Flow; an in-between panel offers "Add to components".
+- **Command Window:** `Xora.Show <path> <path> …` (two or more paths).
+
+**How:**
+- `RelationsService` reuses the Element Map's link collection per component (`ElementMapService.GetRelatedAsync`, three at a time).
+- In-between candidates are elements in the lists of two or more components, ranked by:
+  1. components connected;
+  2. components connected through specific (non-"uses") links;
+  3. references;
+  4. custom code (tie-break).
+- Data types, security and other-metadata links, plus about 40 ubiquitous framework classes, are never connectors.
+- **Line details:** one new read-only SELECT, `XRefSql.ReferencesBetween`, added to the SQL guard test.
+- **Bridge:** two new validated messages, `relations{ids}` (1–20 valid paths) and `relationDetail{id,target,requestId}`.
+
+**Verified:**
+- 126 unit tests (17 new: service, bridge validation, SQL guard).
+- 12/12 harness interaction checks (tab seeding, search, adding and removing components, link → references → open at line).
+- **Real database (elevated), CustTable/SalesTable/SalesFormLetter/SalesLine:**
+  - 4.2 s, with 8 direct links, e.g. `SalesTable —relation to ×81→ CustTable`, `SalesLine —relation to ×141→ SalesTable`.
+  - SalesFormLetter→SalesLine lists 17 references.
+- **VS 2026, InventTable/SalesLine/PurchLine:** 3.3 s, rendered with links and panel.
+
+**Not verified:** the in-between ranking change (specific links first, 8 by default) was made after the VS run; it is unit-tested only.
+
+## 0h. Update 10: per-card handles, selectable code (2026-11-08, 0.5.1)
+
+**Per-card handles:** every card now has its own expand/collapse buttons (`‹` callers, `›` calls, `−` hide), clickable without selecting the card.
+- They replace the single pair of buttons that only followed the selected card.
+- They live in the card layer, so they move and scale with their card.
+- ← and → still act on the selected card.
+
+**Open Flow cards — only the header opens and closes them.** The body (class line, code, footer) takes its own pointer events:
+- A click selects the card without collapsing it, and dragging selects code text.
+- Ctrl+C copies the selection. Right-click copies the selection, or the whole method when nothing is selected.
+- A "Copy code" button is in the panel, and double-clicking the footer opens the source.
+- The mouse wheel over a card body still zooms the map.
+
+**Verified** in headless Edge with synthetic mouse and keyboard input, 13 of 13 checks:
+- A handle on a non-selected card loads its calls (Flow) and callers (Dependencies).
+- A click and a drag in code keep the card open, and the drag selects text.
+- Ctrl+C and right-click put the expected text on the clipboard (read back).
+- A header click still collapses the card.
+
+**Not verified:** Ctrl+C inside Visual Studio, where VS's own key handling comes first. Right-click and "Copy code" do not depend on it.
+
+## 0g. Update 9: one entry point, two views — Dependencies and Flow (2026-11-08, 0.5.0)
+
+**What changed:**
+- **One command, "Xora › Show in Xora"** (X++ editor right-click and Extensions menu). It opens the method under the caret, otherwise the class/table/form.
+  - Command Window: `Xora.Show <path>` and `Xora.Show <path> flow`.
+  - `ShowMethodMap`, `ShowElementMap` and `ShowStructureMap` were removed (verified: no longer registered).
+- **Two views, switched with a Dependencies | Flow tab** in the toolbar (S still toggles).
+  - **Dependencies** merges the former Method Map (a method: callers, calls, CoC, handlers, overrides) and Element Map (an element: grouped dependents and dependencies). They were already one window and code path; the merge is in naming and presentation.
+  - **Flow** is the former Structure Map. Panel, finder, options and messages were renamed to match; Tools › Options › Xora is now "General" with "Dependencies" and "Flow" groups.
+- **Dependencies cards in the Flow style:** HTML cards over the graph.
+  - Method card: access chip + name, class · module below. Element card: kind chip + name, module below.
+  - A coloured left edge shows the relationship; CoC, handler and override nodes get a badge; the focus is highlighted.
+  - Connectors and group pills stay on the canvas.
+- **Access modifiers for Dependencies:** `AccessResolver` reads the element XML in parallel (shared parsed-file cache with Flow) for method nodes, on builds and expansions. No new SQL.
+- **Image export for Dependencies:** connectors and pills are drawn by Cytoscape, then the cards on top with the same transform. Cytoscape's devicePixelRatio factor is now divided out, so the size cap holds on scaled displays.
+
+**Verified (VS 2026 experimental instance, real DYNAMICSXREFDB, elevated run):**
+- New commands registered; old ones gone.
+- `Xora.Show` on `SalesFormLetter.run`: 101 nodes, access known for 94/94 method nodes. 668 ms on the first map (about 0.3 s more, for reading the XML), 373 ms on the next.
+- `Xora.Show /Tables/CustTable`: element cards around the groups.
+- Flow tab and `Xora.Show … flow` work.
+- Show in Xora from the editor with the caret on `run` opens its Dependencies.
+- Export: 6,651 × 6,468 px (method) and 4,926 × 8,505 px (table).
+- 20/20 integration tests and 109 unit tests pass.
+
+## 0f. Update 8: name-only cards and "copy map as image" (2026-11-08, 0.4.0)
+
+**Structure Map cards:**
+- A collapsed card shows only the access chip and the method name.
+- Opening a card switches its header to the full signature (modifiers, return type, parameters), followed by the class line and the code.
+- The root shows its name collapsed and its full declaration when open.
+
+**Copy map as image:** a new toolbar button (camera icon, key P).
+- It renders the **whole** map, not just the visible part, as a PNG on the clipboard at up to 3× resolution, so text stays readable when zoomed in.
+- Size is capped at 32,000 px per side and 160 MP. Larger maps are scaled down and the toast says so.
+- Method and Element Map: Cytoscape's full-graph PNG export.
+- Structure Map: drawn by Xora on a canvas (cards, chips, badges, X++-coloured code, connectors), because its cards are HTML. It shares the X++ tokenizer with the cards.
+- Local only: canvas → blob → `navigator.clipboard.write`. No new bridge message, network access or host code.
+
+**Verified:** in headless Edge served from localhost, a real (synthetic) click on the button put a PNG on the clipboard. It was read back and inspected: Structure Map 8,520 × 2,073 px with off-screen cards included; sample Method Map 1,716 × 1,269 px. Not yet tested inside VS 2026.
+
+## 0e. Update 7: method names always visible on collapsed cards (2026-11-08, 0.3.2)
+
+**Collapsed cards:** `access modifiers ReturnType name(parameters)`, with no class prefix and no module badge (custom code is a small dot; hover shows the module).
+- The method name never shrinks.
+- Long parameter lists and return types are cut with "…".
+- The return type no longer flex-shrinks. A sub-pixel shrink under the zoom transform had shown "boole…" for `boolean`.
+
+**Open cards:** a line under the signature shows the class (and nested form member) and the module.
+
+**Verified:** in headless Edge with long real-world names; a DOM check confirmed no method name is cut.
+
 ## 0d. Update 6: calls into test models are no longer hidden (2026-11-08, 0.3.1)
 
 **Bug:** in a class from a test model (here I4CTestSuite: models whose name contains "Test"), methods calling each other showed "no calls" and could not be expanded. For example, `reserveAndCutLengths` calls `reserveLengths` and `cutLengths`. "Hide test models" also filtered call *targets*, and these targets are in the same test model.

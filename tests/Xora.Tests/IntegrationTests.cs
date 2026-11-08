@@ -45,7 +45,8 @@ namespace Xora.Tests
             }
 
             catalog = ModelCatalog.Load(env.MetadataRoots);
-            service = new MethodMapService(xref, catalog, new MetadataMethodProvider(new ElementFileLocator(catalog)));
+            var locator = new ElementFileLocator(catalog);
+            service = new MethodMapService(xref, catalog, new MetadataMethodProvider(locator), new MetadataSourceProvider(locator));
             context.WriteLine($"Environment: {env}; schema {status.SchemaVersion} (known={status.SchemaVersionKnown}); packages {catalog.Packages.Count}");
         }
 
@@ -77,6 +78,10 @@ namespace Xora.Tests
             }
 
             Assert.IsTrue(graph.Counters["callers"] > 20, "SalesFormLetter.run has many callers");
+            var methods = graph.Nodes.Where(n => n.Kind == "method").ToList();
+            TestContext.WriteLine($"  access known for {methods.Count(n => n.Access != null)} of {methods.Count} method nodes");
+            Assert.AreEqual("public", graph.Nodes.Single(n => n.Id == SalesFormLetterRun).Access);
+            Assert.IsTrue(methods.Count(n => n.Access != null) > methods.Count * 0.8, "most Dependencies cards show their access modifier");
             Assert.IsTrue(graph.Nodes.Any(n => n.Relation == Relation.Callee && n.Id == "/Classes/SalesFormLetter/Methods/lateSelection"));
             Assert.IsTrue(graph.Nodes.Any(n => n.Relation == Relation.ChainOfCommand && n.Id == "/Classes/SalesFormLetterLTM_Extension/Methods/run"), "CoC wrapper");
             Assert.IsTrue(graph.Nodes.Any(n => n.Relation == Relation.EventHandler && n.Id == "/Classes/SalesFormLetterLTMEventHandler/Methods/salesFormLetter_Pre_run"), "pre-event handler");
@@ -287,6 +292,34 @@ namespace Xora.Tests
             var fieldMethods = nested.Where(m => m.Id.Contains("/DataFields/")).ToList();
             Assert.IsTrue(fieldMethods.Count > 0, "data source field methods are listed");
             Assert.IsTrue(fieldMethods.Count(m => m.Calls >= 0) > fieldMethods.Count / 2, "field method paths match cross-reference paths");
+        }
+
+        [TestMethod]
+        public async Task Relations_SalesComponents_HaveDirectLinksInBetweenElementsAndReferences()
+        {
+            var relations = new RelationsService(new ElementMapService(xref, catalog), xref, catalog);
+            var ids = new[] { "/Tables/CustTable", "/Tables/SalesTable", "/Classes/SalesFormLetter", "/Tables/SalesLine" };
+            var watch = Stopwatch.StartNew();
+            var graph = await relations.BuildAsync(ids, new MethodMapOptions(), CancellationToken.None);
+            TestContext.WriteLine($"Relations: {graph.Counters["direct"]} direct, {graph.Counters["inBetween"]} in-between (of {graph.Counters["inBetweenTotal"]}) in {watch.ElapsedMilliseconds} ms");
+            foreach (var edge in graph.Edges.Where(e => ids.Contains(e.Source) && ids.Contains(e.Target)))
+            {
+                TestContext.WriteLine($"  {edge.Source} -[{edge.Label}]-> {edge.Target}");
+            }
+
+            foreach (var node in graph.Nodes.Where(n => n.Relation == Relation.InBetween))
+            {
+                TestContext.WriteLine($"  via {node.Id} (connects {node.Count})");
+            }
+
+            Assert.AreEqual(4, graph.Nodes.Count(n => n.Category == "component"));
+            Assert.IsTrue(graph.Counters["direct"] >= 3, "these sales components reference each other");
+            Assert.IsTrue(graph.Edges.Any(e => e.Source == "/Tables/SalesTable" && e.Target == "/Tables/CustTable"), "SalesTable depends on CustTable");
+            Assert.IsTrue(graph.Nodes.Any(n => n.Relation == Relation.InBetween));
+
+            var references = await relations.GetReferencesAsync("/Classes/SalesFormLetter", "/Tables/SalesLine", 200, CancellationToken.None);
+            TestContext.WriteLine($"SalesFormLetter -> SalesLine: {references.Count} references, e.g. {string.Join("; ", references.Take(4).Select(r => r.SourcePath + "@" + r.Line + " -> " + r.TargetPath))}");
+            Assert.IsTrue(references.Count > 0);
         }
 
         private static async Task<string> FindMethodWithoutCallersAsync()
