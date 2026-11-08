@@ -1,0 +1,278 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Web.Script.Serialization;
+using Xora.Core;
+
+namespace Xora.Visualization
+{
+    /// <summary>A validated message from the graph page to Visual Studio.</summary>
+    public sealed class BridgeMessage
+    {
+        public string Type { get; set; }
+
+        /// <summary>Node id (a cross-reference path).</summary>
+        public string Id { get; set; }
+
+        public Direction? Direction { get; set; }
+
+        public int Offset { get; set; }
+
+        /// <summary>For call-site navigation: xref line in the source method and the called method name.</summary>
+        public int? Line { get; set; }
+
+        public string CallTarget { get; set; }
+
+        public string Module { get; set; }
+
+        public string Query { get; set; }
+
+        public int RequestId { get; set; }
+
+        public string Text { get; set; }
+    }
+
+    /// <summary>
+    /// Message contract between the WebView2 page and Visual Studio. Everything arriving from the page is treated as
+    /// untrusted: unknown types, malformed ids and out-of-range values are rejected.
+    /// <list type="bullet">
+    /// <item>page → VS: ready, expand{id,dir,offset}, open{id,module?,line?,callTarget?}, focus{id}, search{query,requestId}, findMethod, log{text}</item>
+    /// <item>VS → page: theme, graph, fragment, searchResult, status, showFinder</item>
+    /// </list>
+    /// </summary>
+    public static class BridgeProtocol
+    {
+        public const int MaxMessageLength = 8 * 1024;
+
+        private static readonly HashSet<string> Types = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "ready", "expand", "open", "focus", "search", "findMethod", "log",
+        };
+
+        public static bool TryParse(string json, out BridgeMessage message, out string error)
+        {
+            message = null;
+            error = null;
+            if (string.IsNullOrEmpty(json) || json.Length > MaxMessageLength)
+            {
+                error = "empty or oversized message";
+                return false;
+            }
+
+            Dictionary<string, object> data;
+            try
+            {
+                data = new JavaScriptSerializer { MaxJsonLength = MaxMessageLength, RecursionLimit = 4 }.DeserializeObject(json) as Dictionary<string, object>;
+            }
+            catch (Exception ex) when (ex is ArgumentException || ex is InvalidOperationException)
+            {
+                error = "invalid JSON";
+                return false;
+            }
+
+            if (data == null || !(data.TryGetValue("type", out var typeValue) && typeValue is string type) || !Types.Contains(type))
+            {
+                error = "unknown message type";
+                return false;
+            }
+
+            message = new BridgeMessage { Type = type };
+            switch (type)
+            {
+                case "expand":
+                    if (!ReadId(data, message, ref error) || !ReadDirection(data, message, ref error))
+                    {
+                        return false;
+                    }
+
+                    message.Offset = ReadInt(data, "offset", 0, 1_000_000) ?? 0;
+                    break;
+
+                case "open":
+                    if (!ReadId(data, message, ref error))
+                    {
+                        return false;
+                    }
+
+                    message.Line = ReadInt(data, "line", 1, short.MaxValue);
+                    message.CallTarget = ReadName(data, "callTarget");
+                    message.Module = ReadName(data, "module");
+                    break;
+
+                case "focus":
+                    if (!ReadId(data, message, ref error))
+                    {
+                        return false;
+                    }
+
+                    break;
+
+                case "search":
+                    message.Query = data.TryGetValue("query", out var q) && q is string query && query.Length <= 200 ? query : null;
+                    message.RequestId = ReadInt(data, "requestId", 0, int.MaxValue) ?? 0;
+                    if (message.Query == null)
+                    {
+                        error = "invalid query";
+                        return false;
+                    }
+
+                    break;
+
+                case "log":
+                    message.Text = data.TryGetValue("text", out var t) && t is string text ? new string(text.Take(500).ToArray()) : string.Empty;
+                    break;
+            }
+
+            return true;
+        }
+
+        public static string Serialize(object payload) => new JavaScriptSerializer { MaxJsonLength = 64 * 1024 * 1024 }.Serialize(payload);
+
+        private static bool ReadId(Dictionary<string, object> data, BridgeMessage message, ref string error)
+        {
+            if (data.TryGetValue("id", out var value) && value is string id && ElementPath.IsValid(id))
+            {
+                message.Id = id;
+                return true;
+            }
+
+            error = "invalid id";
+            return false;
+        }
+
+        private static bool ReadDirection(Dictionary<string, object> data, BridgeMessage message, ref string error)
+        {
+            var dir = data.TryGetValue("dir", out var value) ? value as string : null;
+            if (dir == "up" || dir == "down")
+            {
+                message.Direction = dir == "up" ? Core.Direction.Upstream : Core.Direction.Downstream;
+                return true;
+            }
+
+            error = "invalid direction";
+            return false;
+        }
+
+        private static int? ReadInt(Dictionary<string, object> data, string key, int min, int max)
+        {
+            if (!data.TryGetValue(key, out var value) || value == null)
+            {
+                return null;
+            }
+
+            try
+            {
+                var number = Convert.ToDouble(value, System.Globalization.CultureInfo.InvariantCulture);
+                if (double.IsNaN(number) || number < min || number > max)
+                {
+                    return null;
+                }
+
+                return (int)number;
+            }
+            catch (Exception ex) when (ex is FormatException || ex is InvalidCastException || ex is OverflowException)
+            {
+                return null;
+            }
+        }
+
+        private static string ReadName(Dictionary<string, object> data, string key) =>
+            data.TryGetValue(key, out var value) && value is string text && text.Length <= 128 && text.All(c => char.IsLetterOrDigit(c) || c == '_' || c == ' ' || c == '.')
+                ? text
+                : null;
+    }
+
+    /// <summary>Converts analysis graphs to the JSON shape consumed by web/app.js.</summary>
+    public static class GraphPayload
+    {
+        public static Dictionary<string, object> Create(string type, AnalysisGraph graph, string anchorId = null, string direction = null, string source = null)
+        {
+            return new Dictionary<string, object>
+            {
+                ["type"] = type,
+                ["mode"] = graph.Mode,
+                ["members"] = graph.Members,
+                ["focus"] = graph.FocusId,
+                ["anchor"] = anchorId,
+                ["dir"] = direction,
+                ["elapsedMs"] = graph.ElapsedMilliseconds,
+                ["source"] = source,
+                ["counters"] = graph.Counters,
+                ["notices"] = graph.Notices.Select(n => new Dictionary<string, object> { ["level"] = n.Level.ToString().ToLowerInvariant(), ["text"] = n.Text }).ToList(),
+                ["nodes"] = graph.Nodes.Select(Node).ToList(),
+                ["edges"] = graph.Edges.Select(Edge).ToList(),
+            };
+        }
+
+        public static string RelationName(Relation relation)
+        {
+            switch (relation)
+            {
+                case Relation.ChainOfCommand: return "coc";
+                case Relation.EventHandler: return "handler";
+                case Relation.OverriddenBy: return "overriddenBy";
+                default: return char.ToLowerInvariant(relation.ToString()[0]) + relation.ToString().Substring(1);
+            }
+        }
+
+        public static string EdgeKindName(EdgeKind kind)
+        {
+            switch (kind)
+            {
+                case EdgeKind.ChainOfCommand: return "coc";
+                case EdgeKind.EventHandler: return "handler";
+                case EdgeKind.Override: return "override";
+                default: return "call";
+            }
+        }
+
+        private static Dictionary<string, object> Node(GraphNode node)
+        {
+            var result = new Dictionary<string, object>
+            {
+                ["id"] = node.Id,
+                ["label"] = node.Label,
+                ["owner"] = node.Owner,
+                ["kind"] = node.Kind,
+                ["elementKind"] = node.ElementKind,
+                ["module"] = node.Module,
+                ["custom"] = node.IsCustom,
+                ["rel"] = RelationName(node.Relation),
+                ["col"] = node.Column,
+                ["lane"] = node.Lane,
+                ["parent"] = node.ParentId,
+                ["dir"] = node.DiscoveredDirection == null ? null : (node.DiscoveredDirection == Direction.Upstream ? "up" : "down"),
+                ["loadedUp"] = node.LoadedUpstream,
+                ["loadedDown"] = node.LoadedDownstream,
+                ["note"] = node.Note,
+                ["category"] = node.Category,
+                ["count"] = node.Count,
+                ["collapsed"] = node.Collapsed,
+            };
+            if (node.More != null)
+            {
+                result["more"] = new Dictionary<string, object>
+                {
+                    ["anchor"] = node.More.AnchorId,
+                    ["dir"] = node.More.Direction == Direction.Upstream ? "up" : "down",
+                    ["offset"] = node.More.Offset,
+                    ["remaining"] = node.More.Remaining,
+                };
+            }
+
+            return result;
+        }
+
+        private static Dictionary<string, object> Edge(GraphEdge edge) => new Dictionary<string, object>
+        {
+            ["id"] = edge.Id,
+            ["source"] = edge.Source,
+            ["target"] = edge.Target,
+            ["kind"] = EdgeKindName(edge.Kind),
+            ["conf"] = edge.Confidence.ToString().ToLowerInvariant(),
+            ["label"] = edge.Label,
+            ["refs"] = edge.References,
+            ["line"] = edge.Line,
+        };
+    }
+}

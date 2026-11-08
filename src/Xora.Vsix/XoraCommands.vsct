@@ -1,0 +1,146 @@
+<?xml version="1.0" encoding="utf-8"?>
+<CommandTable xmlns="http://schemas.microsoft.com/VisualStudio/2005-10-18/CommandTable" xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <Extern href="stdidcmd.h" />
+  <Extern href="vsshlids.h" />
+  <Include href="KnownImageIds.vsct" />
+
+  <Commands package="guidXoraPackage">
+    <Menus>
+      <!-- Extensions > Xora -->
+      <Menu guid="guidXoraCmdSet" id="XoraMenu" priority="0x0100" type="Menu">
+        <Parent guid="guidXoraCmdSet" id="XoraTopGroup" />
+        <Strings>
+          <ButtonText>Xora</ButtonText>
+        </Strings>
+      </Menu>
+      <!-- X++ editor right-click > Xora (visible only while an X++ editor is active) -->
+      <Menu guid="guidXoraCmdSet" id="XoraContextMenu" priority="0x0100" type="Menu">
+        <Parent guid="guidXoraCmdSet" id="XoraContextGroup" />
+        <CommandFlag>DefaultInvisible</CommandFlag>
+        <CommandFlag>DynamicVisibility</CommandFlag>
+        <Strings>
+          <ButtonText>Xora</ButtonText>
+        </Strings>
+      </Menu>
+    </Menus>
+
+    <Groups>
+      <Group guid="guidXoraCmdSet" id="XoraTopGroup" priority="0x0600">
+        <Parent guid="guidXoraShellMenus" id="XoraExtensionsMenu" />
+      </Group>
+      <Group guid="guidXoraCmdSet" id="XoraMenuGroup" priority="0x0100">
+        <Parent guid="guidXoraCmdSet" id="XoraMenu" />
+      </Group>
+      <Group guid="guidXoraCmdSet" id="XoraMenuToolsGroup" priority="0x0200">
+        <Parent guid="guidXoraCmdSet" id="XoraMenu" />
+      </Group>
+      <Group guid="guidXoraCmdSet" id="XoraContextGroup" priority="0x0050">
+        <Parent guid="guidSHLMainMenu" id="IDM_VS_CTXT_CODEWIN" />
+      </Group>
+      <Group guid="guidXoraCmdSet" id="XoraContextMenuGroup" priority="0x0100">
+        <Parent guid="guidXoraCmdSet" id="XoraContextMenu" />
+      </Group>
+    </Groups>
+
+    <Buttons>
+      <Button guid="guidXoraCmdSet" id="cmdShowMethodMap" priority="0x0100" type="Button">
+        <Parent guid="guidXoraCmdSet" id="XoraMenuGroup" />
+        <Icon guid="ImageCatalogGuid" id="CallHierarchy" />
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <CommandFlag>AllowParams</CommandFlag>
+        <Strings>
+          <ButtonText>Show Method Map</ButtonText>
+          <CanonicalName>.Xora.ShowMethodMap</CanonicalName>
+          <LocCanonicalName>.Xora.ShowMethodMap</LocCanonicalName>
+        </Strings>
+      </Button>
+      <Button guid="guidXoraCmdSet" id="cmdShowMethodMapContext" priority="0x0100" type="Button">
+        <Parent guid="guidXoraCmdSet" id="XoraContextMenuGroup" />
+        <Icon guid="ImageCatalogGuid" id="CallHierarchy" />
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <CommandFlag>DefaultInvisible</CommandFlag>
+        <CommandFlag>DynamicVisibility</CommandFlag>
+        <Strings>
+          <ButtonText>Show Method Map</ButtonText>
+          <CanonicalName>.Xora.ShowMethodMapFromEditor</CanonicalName>
+          <LocCanonicalName>.Xora.ShowMethodMapFromEditor</LocCanonicalName>
+        </Strings>
+      </Button>
+      <Button guid="guidXoraCmdSet" id="cmdShowElementMap" priority="0x0105" type="Button">
+        <Parent guid="guidXoraCmdSet" id="XoraMenuGroup" />
+        <Icon guid="ImageCatalogGuid" id="Hierarchy" />
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <CommandFlag>AllowParams</CommandFlag>
+        <Strings>
+          <ButtonText>Show Element Map</ButtonText>
+          <CanonicalName>.Xora.ShowElementMap</CanonicalName>
+          <LocCanonicalName>.Xora.ShowElementMap</LocCanonicalName>
+        </Strings>
+      </Button>
+      <Button guid="guidXoraCmdSet" id="cmdShowElementMapContext" priority="0x0105" type="Button">
+        <Parent guid="guidXoraCmdSet" id="XoraContextMenuGroup" />
+        <Icon guid="ImageCatalogGuid" id="Hierarchy" />
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <CommandFlag>DefaultInvisible</CommandFlag>
+        <CommandFlag>DynamicVisibility</CommandFlag>
+        <Strings>
+          <ButtonText>Show Element Map</ButtonText>
+          <CanonicalName>.Xora.ShowElementMapFromEditor</CanonicalName>
+          <LocCanonicalName>.Xora.ShowElementMapFromEditor</LocCanonicalName>
+        </Strings>
+      </Button>
+      <Button guid="guidXoraCmdSet" id="cmdFindMethod" priority="0x0110" type="Button">
+        <Parent guid="guidXoraCmdSet" id="XoraMenuGroup" />
+        <Icon guid="ImageCatalogGuid" id="Search" />
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <Strings>
+          <ButtonText>Find Element or Method…</ButtonText>
+          <CanonicalName>.Xora.FindMethod</CanonicalName>
+          <LocCanonicalName>.Xora.FindMethod</LocCanonicalName>
+        </Strings>
+      </Button>
+      <Button guid="guidXoraCmdSet" id="cmdDiagnostics" priority="0x0100" type="Button">
+        <Parent guid="guidXoraCmdSet" id="XoraMenuToolsGroup" />
+        <Icon guid="ImageCatalogGuid" id="StatusInformation" />
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <CommandFlag>AllowParams</CommandFlag>
+        <Strings>
+          <ButtonText>Diagnostics</ButtonText>
+          <CanonicalName>.Xora.Diagnostics</CanonicalName>
+          <LocCanonicalName>.Xora.Diagnostics</LocCanonicalName>
+        </Strings>
+      </Button>
+    </Buttons>
+  </Commands>
+
+  <VisibilityConstraints>
+    <VisibilityItem guid="guidXoraCmdSet" id="XoraContextMenu" context="guidXppEditorUIContext" />
+    <VisibilityItem guid="guidXoraCmdSet" id="cmdShowMethodMapContext" context="guidXppEditorUIContext" />
+    <VisibilityItem guid="guidXoraCmdSet" id="cmdShowElementMapContext" context="guidXppEditorUIContext" />
+  </VisibilityConstraints>
+
+  <Symbols>
+    <!-- Extensions menu (IDM_VS_MENU_EXTENSIONS = 0x0091 in VS 2022 vsshlids.h; defined here so older SDK headers also work). -->
+    <GuidSymbol name="guidXoraShellMenus" value="{d309f791-903f-11d0-9efc-00a0c911004f}">
+      <IDSymbol name="XoraExtensionsMenu" value="0x0091" />
+    </GuidSymbol>
+    <GuidSymbol name="guidXoraPackage" value="{52d29363-de4d-4121-9ff4-6d4d9f234cf6}" />
+    <GuidSymbol name="guidXppEditorUIContext" value="{d250ce63-6c47-480f-8bea-a005a7837242}" />
+    <GuidSymbol name="guidXoraCmdSet" value="{3c568d12-d1a9-430c-ab02-23b03ff2dc4b}">
+      <IDSymbol name="XoraMenu" value="0x1000" />
+      <IDSymbol name="XoraContextMenu" value="0x1001" />
+      <IDSymbol name="XoraTopGroup" value="0x1100" />
+      <IDSymbol name="XoraMenuGroup" value="0x1101" />
+      <IDSymbol name="XoraMenuToolsGroup" value="0x1102" />
+      <IDSymbol name="XoraContextGroup" value="0x1103" />
+      <IDSymbol name="XoraContextMenuGroup" value="0x1104" />
+      <IDSymbol name="cmdShowMethodMap" value="0x0100" />
+      <IDSymbol name="cmdFindMethod" value="0x0101" />
+      <IDSymbol name="cmdDiagnostics" value="0x0102" />
+      <IDSymbol name="cmdShowMethodMapContext" value="0x0103" />
+      <IDSymbol name="cmdShowElementMap" value="0x0104" />
+      <IDSymbol name="cmdShowElementMapContext" value="0x0105" />
+    </GuidSymbol>
+  </Symbols>
+</CommandTable>
+

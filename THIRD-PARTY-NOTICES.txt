@@ -1,0 +1,18 @@
+Xora — X++ Developer Intelligence
+Third-party notices
+
+Xora bundles the following open-source components, unmodified, in the "web\vendor" folder of the extension.
+They run locally inside the Method Map window; no component loads anything from the network.
+
+1. Cytoscape.js 3.34.4 — https://js.cytoscape.org/ — MIT License
+   Copyright (c) 2016-2025, The Cytoscape Consortium.
+   Full license text: web\vendor\LICENSE-cytoscape.txt
+
+2. cytoscape-dagre 4.0.1 (includes dagre / graphlib, MIT) — https://github.com/cytoscape/cytoscape.js-dagre — MIT License
+   Copyright (c) 2016-2025, The Cytoscape Consortium; dagre Copyright (c) 2012-2014 Chris Pettitt.
+   Full license text: web\vendor\LICENSE-cytoscape-dagre.txt
+
+Not redistributed (used from the user's existing installation at runtime):
+- Microsoft Edge WebView2 (Microsoft.Web.WebView2.*) — loaded from Visual Studio's own installation.
+- Microsoft Dynamics 365 Finance and Operations development tools — reached by reflection only when installed.
+- Microsoft Visual Studio SDK assemblies — provided by Visual Studio.

@@ -1,0 +1,25 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <!-- WebView2 host for the bundled graph app (web\) and the validated message bridge. -->
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <RootNamespace>Xora.Visualization</RootNamespace>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="PresentationCore" />
+    <Reference Include="PresentationFramework" />
+    <Reference Include="WindowsBase" />
+    <Reference Include="System.Xaml" />
+    <Reference Include="System.Web.Extensions" />
+    <Reference Include="System.Drawing" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Compile-time only. At runtime Visual Studio's own WebView2 (devenv.exe.config binding redirect to
+         PrivateAssemblies, 1.0.2903.40 in VS 2022 / 1.0.3967.48 in VS 2026) is used; nothing is redistributed. -->
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" ExcludeAssets="runtime;build;buildTransitive;native" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Xora.Core\Xora.Core.csproj" />
+  </ItemGroup>
+</Project>
+

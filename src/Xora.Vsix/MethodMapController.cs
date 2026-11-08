@@ -1,0 +1,662 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Data.SqlClient;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.VisualStudio.PlatformUI;
+using Microsoft.VisualStudio.Shell;
+using Microsoft.Web.WebView2.Core;
+using Xora.Analysis;
+using Xora.Core;
+using Xora.Environment;
+using Xora.Metadata;
+using Xora.Navigation;
+using Xora.Visualization;
+using Xora.XRef;
+using Task = System.Threading.Tasks.Task;
+
+namespace Xora.Vsix
+{
+    /// <summary>Connects commands, the Method Map engine, navigation and the WebView2 graph.</summary>
+    internal sealed class MethodMapController : IDisposable
+    {
+        private readonly XoraPackage package;
+        private readonly ConcurrentDictionary<string, string> moduleByNode = new ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private readonly SemaphoreSlim sessionGate = new SemaphoreSlim(1, 1);
+        private Session session;
+        private GraphHostView view;
+        private CancellationTokenSource focusCts = new CancellationTokenSource();
+        private CancellationTokenSource searchCts = new CancellationTokenSource();
+        private bool themeHooked;
+        private string currentElement;
+
+        public MethodMapController(XoraPackage package)
+        {
+            this.package = package;
+        }
+
+        private static string ExtensionFolder => Path.GetDirectoryName(typeof(MethodMapController).Assembly.Location);
+
+        private static string UserDataFolder => Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData), "Xora", "WebView2");
+
+        /// <summary>
+        /// Shows a map for an explicit path (command argument, finder, focus): a Method Map for method paths
+        /// (<c>/Classes/SalesFormLetter/Methods/run</c>), an Element Map for element paths (<c>/Tables/CustTable</c>).
+        /// </summary>
+        public async Task ShowMethodMapAsync(string path)
+        {
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+            await EnsureViewAsync();
+            if (!ElementPath.TryParse(path, out var parsed))
+            {
+                Post(Status("error", "Not a valid element or method path", "Expected a path such as /Classes/SalesFormLetter/Methods/run or /Tables/CustTable."));
+                return;
+            }
+
+            if (!parsed.IsMethod)
+            {
+                await ShowElementMapAsync(parsed);
+                return;
+            }
+
+            focusCts.Cancel();
+            focusCts = new CancellationTokenSource();
+            var token = focusCts.Token;
+            Post(new Dictionary<string, object> { ["type"] = "loading", ["text"] = parsed.Display });
+
+            try
+            {
+                var current = await GetSessionAsync(token);
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(token);
+                if (!current.Status.Available)
+                {
+                    PostXRefUnavailable(current);
+                    return;
+                }
+
+                var options = package.Options.ToMethodMapOptions();
+                var watch = Stopwatch.StartNew();
+                var graph = await Task.Run(() => current.Service.BuildAsync(parsed.Value, options, token), token);
+                Remember(graph);
+                if (!current.Status.SchemaVersionKnown)
+                {
+                    graph.Notices.Add(new Notice(NoticeLevel.Warning, $"Unrecognized cross-reference schema version {current.Status.SchemaVersion}. Results may be incomplete."));
+                }
+
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(token);
+                Post(GraphPayload.Create("graph", graph, source: current.Xref.Description));
+                XoraLog.Info($"Method Map {parsed.Display}: {graph.Nodes.Count} nodes, {graph.Edges.Count} edges, engine {graph.ElapsedMilliseconds} ms, total {watch.ElapsedMilliseconds} ms");
+            }
+            catch (OperationCanceledException)
+            {
+                // superseded by a newer request
+            }
+            catch (Exception ex) when (!(ex is OutOfMemoryException))
+            {
+                await ReportErrorAsync("Could not build the Method Map", ex);
+            }
+        }
+
+        private async Task ShowElementMapAsync(ElementPath element)
+        {
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+            focusCts.Cancel();
+            focusCts = new CancellationTokenSource();
+            var token = focusCts.Token;
+            Post(new Dictionary<string, object> { ["type"] = "loading", ["text"] = element.ElementName });
+
+            try
+            {
+                var current = await GetSessionAsync(token);
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(token);
+                if (!current.Status.Available)
+                {
+                    PostXRefUnavailable(current);
+                    return;
+                }
+
+                var options = package.Options.ToMethodMapOptions();
+                var watch = Stopwatch.StartNew();
+                var graph = await Task.Run(() => current.ElementService.BuildAsync(element.Value, options, token), token);
+                Remember(graph);
+                currentElement = graph.FocusId;
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(token);
+                Post(GraphPayload.Create("graph", graph, source: current.Xref.Description));
+                XoraLog.Info($"Element Map {element.ElementKind} {element.ElementName}: {graph.Nodes.Count} nodes, {graph.Edges.Count} edges, engine {graph.ElapsedMilliseconds} ms, total {watch.ElapsedMilliseconds} ms");
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex) when (!(ex is OutOfMemoryException))
+            {
+                await ReportErrorAsync("Could not build the Element Map", ex);
+            }
+        }
+
+        /// <summary>Shows the Element Map for the class/table/form open in the X++ editor; falls back to the finder.</summary>
+        public async Task ShowElementFromEditorAsync()
+        {
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+            var snapshot = EditorAccess.GetActiveSnapshot();
+            var context = EditorAccess.GetXppContext(snapshot);
+            XoraLog.Info("Editor context (element): " + (context?.ToString() ?? "no X++ editor"));
+            if (context == null || context.ElementCandidates.Count == 0)
+            {
+                await ShowFinderAsync(context == null ? "No X++ editor is active. Search for a class, table or other element." : "Could not determine the element in this editor. Search for it instead.");
+                return;
+            }
+
+            var path = context.ElementCandidates[0];
+            try
+            {
+                var current = await GetSessionAsync(CancellationToken.None);
+                if (current.Status.Available)
+                {
+                    foreach (var candidate in context.ElementCandidates)
+                    {
+                        var names = ElementKinds.XRefNamesFor(ElementPath.Parse(candidate));
+                        if ((await current.Xref.ResolveAsync(names, CancellationToken.None)).Count > 0)
+                        {
+                            path = candidate;
+                            break;
+                        }
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is SqlException || ex is InvalidOperationException)
+            {
+                XoraLog.Warn("Could not resolve element candidates: " + ex.Message);
+            }
+
+            await ShowMethodMapAsync(path);
+        }
+
+        /// <summary>Shows the map for the X++ method under the caret; falls back to the method finder.</summary>
+        public async Task ShowFromEditorAsync()
+        {
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+            var snapshot = EditorAccess.GetActiveSnapshot();
+            var context = EditorAccess.GetXppContext(snapshot);
+            XoraLog.Info("Editor context: " + (context?.ToString() ?? "no X++ editor (content type " + (snapshot?.ContentType ?? "none") + ")"));
+
+            if (context == null || context.CandidatePaths.Count == 0)
+            {
+                var reason = context == null
+                    ? "No X++ editor is active. Search for a method instead."
+                    : "Place the caret inside an X++ method, or search for one.";
+                await ShowFinderAsync(reason);
+                return;
+            }
+
+            var path = context.CandidatePaths[0];
+            try
+            {
+                var current = await GetSessionAsync(CancellationToken.None);
+                if (current.Status.Available)
+                {
+                    var resolved = await current.Xref.ResolveAsync(context.CandidatePaths, CancellationToken.None);
+                    path = context.CandidatePaths.FirstOrDefault(resolved.ContainsKey) ?? path;
+                }
+            }
+            catch (Exception ex) when (ex is SqlException || ex is InvalidOperationException)
+            {
+                XoraLog.Warn("Could not resolve editor context candidates: " + ex.Message);
+            }
+
+            await ShowMethodMapAsync(path);
+        }
+
+        public async Task ShowFinderAsync(string message = null)
+        {
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+            await EnsureViewAsync();
+            Post(new Dictionary<string, object> { ["type"] = "showFinder", ["text"] = message });
+        }
+
+        public async Task<string> RunDiagnosticsAsync(string arguments)
+        {
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+            var report = new StringBuilder();
+            report.AppendLine("Xora " + XoraIds.Version + " diagnostics — " + DateTime.Now.ToString("s"));
+            report.AppendLine("Visual Studio: " + Process.GetCurrentProcess().MainModule?.FileVersionInfo.ProductVersion);
+            report.AppendLine("Extension folder: " + ExtensionFolder);
+            report.AppendLine("D365 tools: " + (D365ToolsAdapter.ToolsVersion ?? "not loaded"));
+            try
+            {
+                report.AppendLine("WebView2 runtime: " + CoreWebView2Environment.GetAvailableBrowserVersionString());
+            }
+            catch (Exception ex) when (!(ex is OutOfMemoryException))
+            {
+                report.AppendLine("WebView2 runtime: unavailable (" + ex.Message + ")");
+            }
+
+            var current = await GetSessionAsync(CancellationToken.None);
+            report.AppendLine("Environment: " + current.Environment);
+            foreach (var note in current.Environment.Notes)
+            {
+                report.AppendLine("  note: " + note);
+            }
+
+            report.AppendLine("Packages: " + current.Catalog.Packages.Count + " (custom: " + string.Join(", ", current.Catalog.Packages.Where(p => !p.IsMicrosoft).Select(p => p.Name)) + ")");
+            report.AppendLine($"XRef: available={current.Status.Available} schema={current.Status.SchemaVersion} known={current.Status.SchemaVersionKnown} error={current.Status.Error}");
+
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+            AppendEditorContext(report, "Editor before");
+
+            arguments = (arguments ?? string.Empty).Trim();
+            if (arguments.StartsWith("navigate ", StringComparison.OrdinalIgnoreCase))
+            {
+                var parts = arguments.Substring(9).Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length > 0 && ElementPath.TryParse(parts[0], out var target))
+                {
+                    int? line = parts.Length > 1 && int.TryParse(parts[1], out var l) ? l : (int?)null;
+                    var callTarget = parts.Length > 2 ? parts[2] : null;
+                    var module = current.Status.Available ? (await current.Xref.ResolveAsync(new[] { target.Value }, CancellationToken.None)).Values.FirstOrDefault()?.Module : null;
+                    var watch = Stopwatch.StartNew();
+                    var result = await CreateNavigator(current).NavigateAsync(target, module, line, callTarget, CancellationToken.None);
+                    report.AppendLine($"Navigate {target.Display} (line {line?.ToString() ?? "-"}, call {callTarget ?? "-"}): {result} in {watch.ElapsedMilliseconds} ms");
+                    await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+                    AppendEditorContext(report, "Editor after");
+                }
+            }
+#if DEBUG
+            else if (arguments.StartsWith("page ", StringComparison.OrdinalIgnoreCase))
+            {
+                // Development-only automation hook: forwards a test action to the graph page; results are logged.
+                var parts = arguments.Substring(5).Trim().Split(new[] { ' ' }, 3);
+                Post(new Dictionary<string, object> { ["type"] = "test", ["action"] = parts[0], ["id"] = parts.Length > 1 ? parts[1] : null, ["arg"] = parts.Length > 2 ? parts[2] : null });
+                report.AppendLine("Page action sent: " + arguments.Substring(5));
+            }
+            else if (arguments.StartsWith("xrefdb", StringComparison.OrdinalIgnoreCase))
+            {
+                // Development-only: in-memory database override (not saved) to exercise the unavailable-database state.
+                package.Options.XRefDatabase = arguments.Substring(6).Trim();
+                report.AppendLine("XRef database override (in memory): '" + package.Options.XRefDatabase + "'");
+            }
+#endif
+            else if (arguments.Equals("reload", StringComparison.OrdinalIgnoreCase))
+            {
+                view?.Reload();
+                report.AppendLine("Graph page reloaded.");
+            }
+            else if (arguments.StartsWith("map ", StringComparison.OrdinalIgnoreCase))
+            {
+                await ShowMethodMapAsync(arguments.Substring(4).Trim());
+                report.AppendLine("Map requested for " + arguments.Substring(4).Trim());
+            }
+
+            var text = report.ToString();
+            XoraLog.Info(text);
+            try
+            {
+                Directory.CreateDirectory(XoraLog.LogFolder);
+                File.WriteAllText(Path.Combine(XoraLog.LogFolder, "diagnostics.txt"), text);
+            }
+            catch (IOException)
+            {
+            }
+
+            return text;
+        }
+
+        public void Dispose()
+        {
+            focusCts.Cancel();
+            searchCts.Cancel();
+            if (themeHooked)
+            {
+                VSColorTheme.ThemeChanged -= OnThemeChanged;
+            }
+        }
+
+        private static void AppendEditorContext(StringBuilder report, string title)
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            var snapshot = EditorAccess.GetActiveSnapshot();
+            var context = EditorAccess.GetXppContext(snapshot);
+            report.AppendLine(title + ": " + (context?.ToString() ?? "content type " + (snapshot?.ContentType ?? "none") + ", doc " + snapshot?.DocumentPath));
+            if (snapshot != null && snapshot.CaretLine < snapshot.Lines.Count)
+            {
+                var text = snapshot.Lines[snapshot.CaretLine].Trim();
+                report.AppendLine($"  caret line {snapshot.CaretLine + 1}/{snapshot.Lines.Count}: {(text.Length > 160 ? text.Substring(0, 160) : text)}");
+            }
+        }
+
+        private async Task EnsureViewAsync()
+        {
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+            var window = await package.ShowToolWindowAsync(typeof(MethodMapToolWindow), 0, true, package.DisposalToken) as MethodMapToolWindow;
+            if (window == null)
+            {
+                throw new InvalidOperationException("Cannot create the Xora Method Map window.");
+            }
+
+            if (view == null)
+            {
+                view = window.View;
+                view.MessageReceived += (s, m) => OnMessage(m);
+                view.Diagnostic += (s, text) => XoraLog.Warn(text);
+                var webRoot = Path.Combine(ExtensionFolder, "web");
+#if DEBUG
+                const bool devTools = true;
+#else
+                const bool devTools = false;
+#endif
+                await view.InitializeAsync(webRoot, UserDataFolder, devTools);
+                if (!themeHooked)
+                {
+                    VSColorTheme.ThemeChanged += OnThemeChanged;
+                    themeHooked = true;
+                }
+
+                PostTheme();
+            }
+        }
+
+        private void OnThemeChanged(ThemeChangedEventArgs e)
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            PostTheme();
+        }
+
+        private void PostTheme()
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            var background = VSColorTheme.GetThemedColor(EnvironmentColors.ToolWindowBackgroundColorKey);
+            var foreground = VSColorTheme.GetThemedColor(EnvironmentColors.ToolWindowTextColorKey);
+            var accent = VSColorTheme.GetThemedColor(EnvironmentColors.SystemHighlightColorKey);
+            var dark = (background.R * 299 + background.G * 587 + background.B * 114) / 1000 < 128;
+            view?.SetBackground(System.Windows.Media.Color.FromRgb(background.R, background.G, background.B));
+            Post(new Dictionary<string, object>
+            {
+                ["type"] = "theme",
+                ["dark"] = dark,
+                ["background"] = Hex(background),
+                ["foreground"] = Hex(foreground),
+                ["accent"] = Hex(accent),
+            });
+        }
+
+        private static string Hex(System.Drawing.Color color) => $"#{color.R:x2}{color.G:x2}{color.B:x2}";
+
+        private void Post(object payload)
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            view?.Post(payload);
+        }
+
+        private void OnMessage(BridgeMessage message)
+        {
+            switch (message.Type)
+            {
+                case "ready":
+                    PostTheme();
+                    break;
+                case "focus":
+                    _ = package.JoinableTaskFactory.RunAsync(() => ShowMethodMapAsync(message.Id));
+                    break;
+                case "expand":
+                    _ = package.JoinableTaskFactory.RunAsync(() => ExpandAsync(message));
+                    break;
+                case "open":
+                    _ = package.JoinableTaskFactory.RunAsync(() => OpenAsync(message));
+                    break;
+                case "search":
+                    _ = package.JoinableTaskFactory.RunAsync(() => SearchAsync(message));
+                    break;
+                case "log":
+                    XoraLog.Info("page: " + message.Text);
+                    break;
+            }
+        }
+
+        private async Task ExpandAsync(BridgeMessage message)
+        {
+            var dir = message.Direction == Direction.Upstream ? "up" : "down";
+            try
+            {
+                var current = await GetSessionAsync(package.DisposalToken);
+                var watch = Stopwatch.StartNew();
+                var options = package.Options.ToMethodMapOptions();
+                var element = currentElement;
+                var fragment = ElementMapService.IsCategoryId(message.Id)
+                    ? await Task.Run(() => current.ElementService.PageAsync(element, message.Id, message.Offset, options, package.DisposalToken))
+                    : await Task.Run(() => current.Service.ExpandAsync(message.Id, message.Direction.Value, message.Offset, options, package.DisposalToken));
+                Remember(fragment);
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+                var payload = GraphPayload.Create("fragment", fragment, message.Id, dir, current.Xref.Description);
+                payload["offset"] = message.Offset;
+                Post(payload);
+                XoraLog.Info($"Expand {message.Id} {dir} @{message.Offset}: {fragment.Nodes.Count} nodes in {watch.ElapsedMilliseconds} ms");
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex) when (!(ex is OutOfMemoryException))
+            {
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+                Post(new Dictionary<string, object> { ["type"] = "fragment", ["anchor"] = message.Id, ["dir"] = dir, ["nodes"] = new object[0], ["edges"] = new object[0], ["error"] = Describe(ex) });
+                XoraLog.Error("Expand failed for " + message.Id, ex);
+            }
+        }
+
+        private async Task OpenAsync(BridgeMessage message)
+        {
+            try
+            {
+                var current = await GetSessionAsync(package.DisposalToken);
+                var path = ElementPath.Parse(message.Id);
+                if (ElementMapService.IsCategoryId(path.Value))
+                {
+                    return;
+                }
+
+                var module = message.Module ?? (moduleByNode.TryGetValue(path.Value, out var m) ? m : null);
+                var navigator = CreateNavigator(current);
+                var result = path.IsMethod
+                    ? await navigator.NavigateAsync(path, module, message.Line, message.CallTarget, package.DisposalToken)
+                    : await navigator.OpenElementAsync(path, module, package.DisposalToken);
+                XoraLog.Info($"Navigate {path.Display}: {result}");
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+                Post(new Dictionary<string, object>
+                {
+                    ["type"] = "toast",
+                    ["level"] = result.Success ? (result.Line >= 0 ? "info" : "warning") : "error",
+                    ["text"] = result.Success ? (result.Line >= 0 ? "Opened " + result.Message : result.Message) : result.Message,
+                });
+            }
+            catch (Exception ex) when (!(ex is OutOfMemoryException) && !(ex is OperationCanceledException))
+            {
+                await ReportErrorAsync("Navigation failed", ex, toast: true);
+            }
+        }
+
+        private async Task SearchAsync(BridgeMessage message)
+        {
+            searchCts.Cancel();
+            searchCts = new CancellationTokenSource();
+            var token = searchCts.Token;
+            try
+            {
+                var current = await GetSessionAsync(token);
+                var items = new List<Dictionary<string, object>>();
+                string error = null;
+                if (current.Status.Available)
+                {
+                    var watch = Stopwatch.StartNew();
+                    var query = message.Query.Trim();
+
+                    // A plain name lists matching elements first (Element Map), then methods (Method Map).
+                    if (query.IndexOf('.') < 0 && query.IndexOf(':') < 0)
+                    {
+                        var elements = await Task.Run(() => current.Xref.SearchElementsAsync(query, 12, token), token);
+                        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        foreach (var result in elements
+                            .Select(r => (r, id: ElementKinds.ToElementId(r.Path)))
+                            .Where(x => x.id != null)
+                            .OrderBy(x => string.Equals(ElementPath.Parse(x.id).ElementName, query, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+                            .ThenBy(x => x.id.Length))
+                        {
+                            if (seen.Add(result.id) && seen.Count <= 15)
+                            {
+                                var element = ElementPath.Parse(result.id);
+                                items.Add(new Dictionary<string, object>
+                                {
+                                    ["id"] = element.Value,
+                                    ["type"] = "element",
+                                    ["label"] = element.ElementName,
+                                    ["owner"] = element.ElementKindDisplay,
+                                    ["kind"] = "Element Map",
+                                    ["module"] = result.r.Module,
+                                    ["custom"] = current.Catalog.IsCustom(result.r.Module),
+                                });
+                            }
+                        }
+                    }
+
+                    var results = await Task.Run(() => current.Xref.SearchMethodsAsync(query, 40 - Math.Min(items.Count, 15), token), token);
+                    foreach (var result in results)
+                    {
+                        if (ElementPath.TryParse(result.Path, out var path))
+                        {
+                            items.Add(new Dictionary<string, object>
+                            {
+                                ["id"] = path.Value,
+                                ["type"] = "method",
+                                ["label"] = path.MethodName,
+                                ["owner"] = path.OwnerDisplay,
+                                ["kind"] = path.ElementKind,
+                                ["module"] = result.Module,
+                                ["custom"] = current.Catalog.IsCustom(result.Module),
+                            });
+                        }
+                    }
+
+                    XoraLog.Info($"Search '{message.Query}': {items.Count} results in {watch.ElapsedMilliseconds} ms");
+                }
+                else
+                {
+                    error = "Cross-reference database unavailable: " + current.Status.Error;
+                }
+
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(token);
+                Post(new Dictionary<string, object> { ["type"] = "searchResult", ["requestId"] = message.RequestId, ["items"] = items, ["error"] = error });
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex) when (!(ex is OutOfMemoryException))
+            {
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+                Post(new Dictionary<string, object> { ["type"] = "searchResult", ["requestId"] = message.RequestId, ["items"] = new object[0], ["error"] = Describe(ex) });
+            }
+        }
+
+        private XppNavigator CreateNavigator(Session current) => new XppNavigator(package, (path, module) => current.Locator.Find(path, module));
+
+        private void Remember(AnalysisGraph graph)
+        {
+            foreach (var node in graph.Nodes.Where(n => n.Module != null))
+            {
+                moduleByNode[node.Id] = node.Module;
+            }
+        }
+
+        private async Task<Session> GetSessionAsync(CancellationToken cancellationToken)
+        {
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
+            var options = package.Options;
+            var signature = options.EnvironmentSignature;
+            var overrides = options.ToOverrides();
+            var timeout = Math.Max(5, Math.Min(600, options.QueryTimeoutSeconds));
+
+            await sessionGate.WaitAsync(cancellationToken);
+            try
+            {
+                if (session != null && session.Signature == signature && session.Status.Available)
+                {
+                    return session;
+                }
+
+                session = await Task.Run(async () =>
+                {
+                    var watch = Stopwatch.StartNew();
+                    var environment = EnvironmentDetector.Detect(overrides);
+                    var catalog = ModelCatalog.Load(environment.MetadataRoots);
+                    var locator = new ElementFileLocator(catalog);
+                    var xref = new SqlXRefSource(environment.XRefServer ?? string.Empty, environment.XRefDatabase ?? string.Empty, timeout);
+                    var status = environment.HasXRef
+                        ? await xref.GetStatusAsync(cancellationToken)
+                        : new XRefStatus { Available = false, Error = "No cross-reference database is configured for the active D365 development configuration." };
+                    XoraLog.Info($"Session: {environment}; packages={catalog.Packages.Count}; xref available={status.Available} schema={status.SchemaVersion}; {watch.ElapsedMilliseconds} ms");
+                    return new Session
+                    {
+                        Signature = signature,
+                        Environment = environment,
+                        Catalog = catalog,
+                        Locator = locator,
+                        Xref = xref,
+                        Status = status,
+                        Service = new MethodMapService(xref, catalog, new MetadataMethodProvider(locator)),
+                        ElementService = new ElementMapService(xref, catalog),
+                    };
+                }, cancellationToken);
+                return session;
+            }
+            finally
+            {
+                sessionGate.Release();
+            }
+        }
+
+        private void PostXRefUnavailable(Session current)
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            var detail = $"Server: {current.Environment.XRefServer ?? "(none)"} · Database: {current.Environment.XRefDatabase ?? "(none)"}\n{current.Status.Error}\n\n" +
+                         "Xora reads the cross-reference database of your D365 development configuration (read-only). " +
+                         "Check that SQL Server / LocalDB is running, or set an override in Tools › Options › Xora.";
+            Post(Status("error", "Cross-reference database unavailable", detail));
+            XoraLog.Warn("XRef unavailable: " + current.Status.Error);
+        }
+
+        private async Task ReportErrorAsync(string title, Exception ex, bool toast = false)
+        {
+            XoraLog.Error(title, ex);
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+            Post(toast
+                ? new Dictionary<string, object> { ["type"] = "toast", ["level"] = "error", ["text"] = title + ": " + Describe(ex) }
+                : Status("error", title, Describe(ex)));
+        }
+
+        private static string Describe(Exception ex) =>
+            ex is SqlException sql ? "Cross-reference query failed (" + sql.Number + "): " + sql.Message : ex.Message;
+
+        private static Dictionary<string, object> Status(string level, string title, string text) =>
+            new Dictionary<string, object> { ["type"] = "status", ["level"] = level, ["title"] = title, ["text"] = text };
+
+        private sealed class Session
+        {
+            public string Signature { get; set; }
+
+            public DevelopmentEnvironment Environment { get; set; }
+
+            public ModelCatalog Catalog { get; set; }
+
+            public ElementFileLocator Locator { get; set; }
+
+            public SqlXRefSource Xref { get; set; }
+
+            public XRefStatus Status { get; set; }
+
+            public MethodMapService Service { get; set; }
+
+            public ElementMapService ElementService { get; set; }
+        }
+    }
+}
+

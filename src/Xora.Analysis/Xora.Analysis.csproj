@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Builds analysis graphs (Method Map today; Class Map and Impact Analysis later) from IXRefSource. -->
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <RootNamespace>Xora.Analysis</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Xora.Core\Xora.Core.csproj" />
+  </ItemGroup>
+</Project>

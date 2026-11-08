@@ -1,0 +1,16 @@
+<Project>
+  <!-- Shared settings for every Xora project. -->
+  <PropertyGroup>
+    <LangVersion>latest</LangVersion>
+    <Company>Xora</Company>
+    <Product>Xora — X++ Developer Intelligence</Product>
+    <Copyright>Copyright © Xora 2026</Copyright>
+    <Version>0.1.0</Version>
+    <AssemblyVersion>0.1.0.0</AssemblyVersion>
+    <FileVersion>0.1.0.0</FileVersion>
+    <InformationalVersion>0.1.0-preview</InformationalVersion>
+    <Deterministic>true</Deterministic>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <NoWarn>$(NoWarn);NU1604;NU1701</NoWarn>
+  </PropertyGroup>
+</Project>

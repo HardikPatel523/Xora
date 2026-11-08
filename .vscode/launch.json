@@ -1,0 +1,13 @@
+{
+  // Debug Xora from VS Code: run the "Start VS 2026 experimental instance" task, then "Attach to experimental VS".
+  // Xora runs on .NET Framework 4.8 inside devenv.exe, so the debugger type is "clr" (C# extension).
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Attach to experimental VS (Xora)",
+      "type": "clr",
+      "request": "attach",
+      "processId": "${command:pickProcess}"
+    }
+  ]
+}

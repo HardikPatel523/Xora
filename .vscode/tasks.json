@@ -1,0 +1,45 @@
+{
+  // Xora build tasks. Ctrl+Shift+B runs "Build (Debug) + deploy to VS 2026 experimental instance".
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Xora: Build (Debug) + deploy to VS 2026 experimental instance",
+      "type": "process",
+      "command": "powershell",
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}/build.ps1", "-Configuration", "Debug", "-Deploy"],
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": "$msCompile"
+    },
+    {
+      "label": "Xora: Build Release VSIX + run tests",
+      "type": "process",
+      "command": "powershell",
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}/build.ps1", "-Configuration", "Release", "-Test"],
+      "group": "build",
+      "problemMatcher": "$msCompile"
+    },
+    {
+      "label": "Xora: Run tests (Debug, no rebuild)",
+      "type": "process",
+      "command": "dotnet",
+      "args": ["test", "${workspaceFolder}/tests/Xora.Tests/Xora.Tests.csproj", "--no-build", "-c", "Debug"],
+      "group": "test",
+      "problemMatcher": "$msCompile"
+    },
+    {
+      "label": "Xora: Start VS 2026 experimental instance",
+      "type": "process",
+      "command": "powershell",
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}/tools/start-experimental.ps1"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Xora: Build VSIX with VS 2022 toolchain (compatibility check)",
+      "type": "process",
+      "command": "powershell",
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}/build.ps1", "-Configuration", "Release", "-VisualStudio", "2022"],
+      "group": "build",
+      "problemMatcher": "$msCompile"
+    }
+  ]
+}

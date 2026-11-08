@@ -1,0 +1,12 @@
+{
+  "dotnet.defaultSolution": "Xora.sln",
+  "files.encoding": "utf8",
+  "files.eol": "\r\n",
+  "files.exclude": {
+    "**/bin": true,
+    "**/obj": true
+  },
+  "search.exclude": {
+    "**/web/vendor/**": true
+  }
+}

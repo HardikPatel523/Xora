@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Graph contract, element identities and data-source interfaces shared by all Xora modules. -->
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <RootNamespace>Xora.Core</RootNamespace>
+  </PropertyGroup>
+</Project>

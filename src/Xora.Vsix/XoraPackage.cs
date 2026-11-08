@@ -1,0 +1,71 @@
+using System;
+using System.ComponentModel.Design;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.VisualStudio.Shell;
+using Task = System.Threading.Tasks.Task;
+
+namespace Xora.Vsix
+{
+    internal static class XoraIds
+    {
+        public const string PackageString = "52d29363-de4d-4121-9ff4-6d4d9f234cf6";
+        public const string CommandSetString = "3c568d12-d1a9-430c-ab02-23b03ff2dc4b";
+        public const string XppEditorUIContextString = "d250ce63-6c47-480f-8bea-a005a7837242";
+        public const string ToolWindowString = "046b7ce7-7d5b-482a-975d-541ab11bc3af";
+        public const string OutputWindowString = "34e76e81-ee4a-11d0-ae2e-00a0c90fffc3";
+
+        public static readonly Guid CommandSet = new Guid(CommandSetString);
+
+        public const int ShowMethodMap = 0x0100;
+        public const int FindMethod = 0x0101;
+        public const int Diagnostics = 0x0102;
+        public const int ShowMethodMapFromEditor = 0x0103;
+        public const int ShowElementMap = 0x0104;
+        public const int ShowElementMapFromEditor = 0x0105;
+
+        public const string Version = "0.1.0-preview";
+    }
+
+    [PackageRegistration(UseManagedResourcesOnly = true, AllowsBackgroundLoading = true)]
+    [InstalledProductRegistration("Xora — X++ Developer Intelligence", "Visual Intelligence for X++ Developers", XoraIds.Version)]
+    [ProvideMenuResource("Menus.ctmenu", 1)]
+    [ProvideToolWindow(typeof(MethodMapToolWindow), Style = VsDockStyle.MDI, MultiInstances = false)]
+    [ProvideOptionPage(typeof(XoraOptions), "Xora", "Method Map", 0, 0, true)]
+    [ProvideUIContextRule(XoraIds.XppEditorUIContextString,
+        name: "Xora: X++ editor active",
+        expression: "Xpp",
+        termNames: new[] { "Xpp" },
+        termValues: new[] { "ActiveEditorContentType:X++" })]
+    [Guid(XoraIds.PackageString)]
+    public sealed class XoraPackage : AsyncPackage
+    {
+        internal MethodMapController Controller { get; private set; }
+
+        internal XoraOptions Options => (XoraOptions)GetDialogPage(typeof(XoraOptions));
+
+        protected override async Task InitializeAsync(CancellationToken cancellationToken, IProgress<ServiceProgressData> progress)
+        {
+            await JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
+            XoraLog.Initialize();
+            XoraLog.Info("Xora " + XoraIds.Version + " loaded in " + System.Diagnostics.Process.GetCurrentProcess().MainModule?.FileVersionInfo.ProductVersion);
+
+            Controller = new MethodMapController(this);
+            if (await GetServiceAsync(typeof(IMenuCommandService)) is OleMenuCommandService commands)
+            {
+                CommandHandlers.Register(this, commands);
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                Controller?.Dispose();
+            }
+
+            base.Dispose(disposing);
+        }
+    }
+}

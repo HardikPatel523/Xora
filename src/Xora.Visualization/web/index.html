@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'">
+  <title>Xora · Method Map</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <div id="cy" aria-label="Method Map graph"></div>
+  <div id="progress" class="progress" hidden></div>
+
+  <!-- Floating toolbar -->
+  <div class="toolbar" role="toolbar" aria-label="Method Map tools">
+    <button class="icon-btn" id="btn-back" title="Back (Alt+←)" disabled>
+      <svg viewBox="0 0 16 16"><path d="M10 3.5 5.5 8 10 12.5"/></svg>
+    </button>
+    <div class="crumb" id="crumb"><span class="brand">Xora</span><span class="crumb-mode" id="crumb-mode">Map</span><span id="crumb-title"></span></div>
+    <div class="divider"></div>
+    <label class="search">
+      <svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.25"/><path d="m10.2 10.2 3.3 3.3"/></svg>
+      <input id="search" type="text" placeholder="Highlight in map" spellcheck="false" autocomplete="off">
+      <span class="search-count" id="search-count"></span>
+    </label>
+    <div class="divider"></div>
+    <button class="icon-btn" id="btn-find" title="Find element or method (Ctrl+K)">
+      <svg viewBox="0 0 16 16"><path d="M2.5 4.5h7M2.5 8h5M2.5 11.5h4"/><circle cx="11.5" cy="10" r="2.5"/><path d="m13.3 11.8 1.4 1.4"/></svg>
+    </button>
+    <button class="icon-btn" id="btn-fit" title="Fit to screen (F)">
+      <svg viewBox="0 0 16 16"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg>
+    </button>
+    <button class="icon-btn" id="btn-center" title="Center on focus (C)">
+      <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="2"/><circle cx="8" cy="8" r="5.5"/></svg>
+    </button>
+    <button class="icon-btn" id="btn-layout" title="Switch layout: mind map / layered (L)">
+      <svg viewBox="0 0 16 16"><rect x="1.75" y="6.25" width="3.5" height="3.5" rx="1"/><rect x="10.75" y="2.25" width="3.5" height="3.5" rx="1"/><rect x="10.75" y="10.25" width="3.5" height="3.5" rx="1"/><path d="M5.25 8c2.5 0 2.5-4 5.5-4M5.25 8c2.5 0 2.5 4 5.5 4"/></svg>
+    </button>
+    <button class="icon-btn" id="btn-panel" title="Details panel (D)">
+      <svg viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M10 2.5v11"/></svg>
+    </button>
+  </div>
+
+  <!-- Expand / collapse handles for the selected node -->
+  <button class="handle" id="handle-up" hidden></button>
+  <button class="handle" id="handle-down" hidden></button>
+
+  <!-- Notices and toasts -->
+  <div class="notices" id="notices"></div>
+  <div class="toast" id="toast" hidden></div>
+
+  <!-- Details panel -->
+  <aside class="panel" id="panel" aria-label="Details">
+    <div class="panel-body" id="panel-body"></div>
+  </aside>
+
+  <!-- Status line and legend -->
+  <div class="statusline" id="statusline"></div>
+  <div class="legend" id="legend">
+    <span><i class="dot caller"></i>Caller</span>
+    <span><i class="dot callee"></i>Call</span>
+    <span><i class="dot coc"></i>CoC</span>
+    <span><i class="dot handler"></i>Handler</span>
+    <span><i class="dot override"></i>Override</span>
+    <span><i class="dot custom"></i>Custom code</span>
+  </div>
+
+  <!-- Empty / error states -->
+  <section class="state" id="state-empty">
+    <div class="mark" aria-hidden="true">
+      <svg viewBox="0 0 64 40"><path class="m-edge" d="M14 20c9 0 9-11 18-11M14 20c9 0 9 11 18 11M32 9c9 0 9 11 18 11M32 31c9 0 9-11 18-11"/><rect class="m-node" x="4" y="15" width="12" height="10" rx="4"/><rect class="m-focus" x="26" y="4" width="12" height="10" rx="4"/><rect class="m-node" x="26" y="26" width="12" height="10" rx="4"/><rect class="m-node alt" x="48" y="15" width="12" height="10" rx="4"/></svg>
+    </div>
+    <h1>Xora</h1>
+    <p class="tagline">Visual Intelligence for X++ Developers</p>
+    <p class="hint">Right-click in the X++ editor and choose <b>Xora › Show Method Map</b> or <b>Show Element Map</b>,<br>or search for any class, table, form or method.</p>
+    <button class="primary" id="btn-empty-find">Find <kbd>Ctrl K</kbd></button>
+  </section>
+  <section class="state" id="state-error" hidden>
+    <div class="state-icon warn">!</div>
+    <h2 id="error-title"></h2>
+    <p class="detail" id="error-text"></p>
+    <div class="state-actions">
+      <button class="primary" id="btn-retry">Retry</button>
+      <button id="btn-error-find">Find a method</button>
+    </div>
+  </section>
+
+  <!-- Method finder -->
+  <div class="finder-backdrop" id="finder" hidden>
+    <div class="finder" role="dialog" aria-label="Find method">
+      <div class="finder-input">
+        <svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.25"/><path d="m10.2 10.2 3.3 3.3"/></svg>
+        <input id="finder-input" type="text" placeholder="CustTable, SalesFormLetter, SalesFormLetter.run, .methodName" spellcheck="false" autocomplete="off">
+      </div>
+      <div class="finder-message" id="finder-message"></div>
+      <ul class="finder-results" id="finder-results" role="listbox"></ul>
+      <div class="finder-footer"><span><kbd>↑</kbd><kbd>↓</kbd> select</span><span><kbd>Enter</kbd> map</span><span><kbd>Esc</kbd> close</span></div>
+    </div>
+  </div>
+
+  <script src="vendor/cytoscape.min.js"></script>
+  <script src="vendor/cytoscape-dagre.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

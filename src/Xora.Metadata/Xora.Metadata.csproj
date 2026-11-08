@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Reads X++ metadata files (model descriptors, AxClass/AxTable/AxForm XML) from the metadata roots. -->
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <RootNamespace>Xora.Metadata</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System.Xml.Linq" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Xora.Core\Xora.Core.csproj" />
+  </ItemGroup>
+</Project>

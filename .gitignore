@@ -1,0 +1,23 @@
+# Build output
+bin/
+obj/
+TestResults/
+# (No "*.vsix" pattern: Git on Windows ignores case, and it would also match the src/Xora.Vsix folder.
+#  Built VSIX files live in bin/ and are ignored through it.)
+
+# Visual Studio / Rider
+.vs/
+*.user
+*.suo
+*.rsuser
+.idea/
+
+# VS Code (shared settings are committed)
+.vscode/*
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+!.vscode/settings.json
+
+# Logs
+*.log

@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  VSIX identity. KEEP Identity/@Id STABLE FOREVER: Visual Studio and the Marketplace treat a different Id as a
+  different extension, so upgrades would stop working.
+    Id:        Xora.XppDeveloperIntelligence.00d1acd9-cd1d-409c-8f2f-b402bc12334f
+    Publisher: temporary development value until the final publisher identity is approved.
+  Identity/@Version must be numeric (System.Version); the product version is 0.1.0-preview.
+-->
+<PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011" xmlns:d="http://schemas.microsoft.com/developer/vsx-schema-design/2011">
+  <Metadata>
+    <Identity Id="Xora.XppDeveloperIntelligence.00d1acd9-cd1d-409c-8f2f-b402bc12334f" Version="0.1.0" Language="en-US" Publisher="Xora (development build - publisher TBD)" />
+    <DisplayName>Xora — X++ Developer Intelligence</DisplayName>
+    <Description xml:space="preserve">Visual Intelligence for X++ Developers. Interactive Method Map for Dynamics 365 Finance &amp; Operations: callers, calls, Chain of Command wrappers, event handlers and overrides from your local cross-reference database. 0.1.0-preview — runs entirely locally, no telemetry.</Description>
+    <Icon>Resources\XoraIcon.png</Icon>
+    <PreviewImage>Resources\XoraIcon.png</PreviewImage>
+    <Tags>X++, Dynamics 365, Finance and Operations, D365FO, Supply Chain Management, call graph, method map, code navigation</Tags>
+    <Preview>true</Preview>
+  </Metadata>
+  <Installation>
+    <!-- VS 2022 (17.x), VS 2026 (18.x) and later. Compiled against the 17.0 SDK so one VSIX serves all versions;
+         Microsoft: "VS 2022 extensions install and run on VS 2026". Re-test on each new major version. -->
+    <InstallationTarget Id="Microsoft.VisualStudio.Community" Version="[17.0,)">
+      <ProductArchitecture>amd64</ProductArchitecture>
+    </InstallationTarget>
+  </Installation>
+  <Dependencies>
+    <Dependency Id="Microsoft.Framework.NDP" DisplayName="Microsoft .NET Framework" d:Source="Manual" Version="[4.8,)" />
+  </Dependencies>
+  <Prerequisites>
+    <Prerequisite Id="Microsoft.VisualStudio.Component.CoreEditor" Version="[17.0,)" DisplayName="Visual Studio core editor" />
+  </Prerequisites>
+  <Assets>
+    <Asset Type="Microsoft.VisualStudio.VsPackage" d:Source="Project" d:ProjectName="%CurrentProject%" Path="|%CurrentProject%;PkgdefProjectOutputGroup|" />
+  </Assets>
+</PackageManifest>
