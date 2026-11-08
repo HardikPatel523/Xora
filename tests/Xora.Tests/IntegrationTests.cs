@@ -243,6 +243,52 @@ namespace Xora.Tests
             Assert.IsTrue(ids.Contains("/Forms/CustTable"));
         }
 
+        [TestMethod]
+        public async Task StructureMap_SalesFormLetterRun_ListsMethodsWithCodeAndExpandsRunInSourceOrder()
+        {
+            var structure = new StructureMapService(xref, catalog, new MetadataSourceProvider(new ElementFileLocator(catalog)));
+            var watch = Stopwatch.StartNew();
+            var map = await structure.BuildAsync(SalesFormLetterRun, new StructureMapOptions(), CancellationToken.None);
+            var run = map.Root.Children.Single(m => m.Id == SalesFormLetterRun);
+            TestContext.WriteLine($"SalesFormLetter: {map.Root.Children.Count} methods ({map.Counters["withSource"]} with code); run: {run.CodeLines} lines, {run.Children.Count}/{run.ChildrenTotal} calls; {watch.ElapsedMilliseconds} ms");
+            foreach (var call in run.Children.Take(12))
+            {
+                TestContext.WriteLine($"  line {call.Line}: {call.Owner}.{call.Label} calls={call.Calls} source={call.HasSource}");
+            }
+
+            Assert.IsTrue(map.Root.Children.Count > 100, "SalesFormLetter has many methods");
+            var labels = map.Root.Children.Select(m => m.Label).ToList();
+            CollectionAssert.AreEqual(labels.OrderBy(l => l, StringComparer.OrdinalIgnoreCase).ToList(), labels, "methods are listed A–Z");
+            Assert.IsTrue(map.Root.HasSource, "the class declaration is previewed");
+            Assert.AreEqual(run.CodeLines, run.Code.Count, "the whole method is available for expanding in place");
+            Assert.AreEqual("run", run.Signature?.Name);
+            Assert.AreEqual("void", run.Signature?.ReturnType);
+            Assert.IsTrue(map.Root.Children.Count(m => m.Signature != null) > map.Root.Children.Count * 0.95, "nearly all signatures are understood");
+            Assert.IsTrue(run.Children.Count > 10);
+            CollectionAssert.AreEqual(run.Children.Select(c => c.Line).OrderBy(l => l).ToList(), run.Children.Select(c => c.Line).ToList(), "calls are in source order");
+            Assert.IsTrue(run.Children.Any(c => c.Id == "/Classes/SalesFormLetter/Methods/lateSelection"));
+            Assert.IsTrue(run.Children.Count(c => c.HasSource) > run.Children.Count / 2, "most called methods have code");
+        }
+
+        [TestMethod]
+        public async Task StructureMap_CustTableForm_IncludesNestedMembersRecordedInXRef()
+        {
+            var structure = new StructureMapService(xref, catalog, new MetadataSourceProvider(new ElementFileLocator(catalog)));
+            var map = await structure.BuildAsync("/Forms/CustTable", new StructureMapOptions(), CancellationToken.None);
+            var nested = map.Root.Children.Where(m => ElementPath.Parse(m.Id).InnerSegments.Count > 0).ToList();
+            TestContext.WriteLine($"CustTable form: {map.Root.Children.Count} methods, {nested.Count} nested; unknown calls: {nested.Count(m => m.Calls < 0)}");
+            foreach (var group in nested.GroupBy(m => string.Join("/", ElementPath.Parse(m.Id).InnerSegments.Where((s, i) => i % 2 == 0))))
+            {
+                TestContext.WriteLine($"  {group.Key}: {group.Count()} methods, {group.Count(m => m.Calls >= 0)} with known calls, e.g. {group.First().Id}");
+            }
+
+            Assert.IsTrue(nested.Any(m => m.Id.StartsWith("/Forms/CustTable/DataSources/CustTable/Methods/", StringComparison.OrdinalIgnoreCase)));
+            Assert.IsTrue(nested.Any(m => m.Calls > 0), "nested member paths match cross-reference paths");
+            var fieldMethods = nested.Where(m => m.Id.Contains("/DataFields/")).ToList();
+            Assert.IsTrue(fieldMethods.Count > 0, "data source field methods are listed");
+            Assert.IsTrue(fieldMethods.Count(m => m.Calls >= 0) > fieldMethods.Count / 2, "field method paths match cross-reference paths");
+        }
+
         private static async Task<string> FindMethodWithoutCallersAsync()
         {
             foreach (var path in new[] { "/Classes/SalesFormLetter/Methods/main", "/Classes/CustVendTransReorg/Methods/main", "/Classes/HPRecordMapTimingProbe/Methods/main" })

@@ -10,6 +10,77 @@
 
 ---
 
+## 0d. Update 6: calls into test models are no longer hidden (2026-11-08, 0.3.1)
+
+**Bug:** in a class from a test model (here I4CTestSuite: models whose name contains "Test"), methods calling each other showed "no calls" and could not be expanded. For example, `reserveAndCutLengths` calls `reserveLengths` and `cutLengths`. "Hide test models" also filtered call *targets*, and these targets are in the same test model.
+
+**Fix:** the filter now applies to callers only, in the Method Map (upstream). Calls are always shown in both the Method Map and the Structure Map. Production code cannot call into test models, so filtering calls could only ever hide test code's own calls. The Structure Map no longer shows the test-model notice. Covered by two new unit tests (107 pass).
+
+## 0c. Update 5: Structure Map cards collapsed to signatures (2026-11-08, 0.3.0)
+
+**What changed:**
+- **Collapsed cards:** every card starts collapsed to one line, the method signature: access modifier (coloured chip; a faded "public" when none is written), other modifiers, return type, `[Owner.]name(parameters)`. The root shows the one-line element declaration.
+- **Opening a card:** a click (or Space, or "Show code" in the panel) opens the full method inside the card. The card widens and the tree reflows. A double-click still opens the source, and `›` still shows the calls.
+- **Line limit:** the whole method is sent with the map, up to "Expanded code lines" (Tools › Options › Xora, default 400). This replaces "Code preview lines".
+- **`MethodSignature` parser (Xora.Core):** skips doc comments, `/* */` blocks, attributes (also multi-line ones), macro lines and leading `using …;`. It handles multi-line and defaulted parameters.
+
+**Verified:**
+- 105 unit tests pass.
+- The signature parser was run over 3,973 real methods in 12 large elements (SalesFormLetter, SalesTable, PurchTable, CustTable form…): 0 failures.
+- Collapsed and open layouts were checked in headless Edge.
+- Fixed: a layout started while another was animating was lost (two quick clicks), so cards stayed in their old places. Running layouts are now stopped first.
+
+**Not verified:** this version has not been run against the real database inside VS 2026. The data path is unchanged since Update 4, which was verified.
+
+## 0b. Update 4: Structure Map (2026-11-08)
+
+**What was added:**
+- A third view, **Structure Map**. It shows every method of a class, table or form A–Z as a card with its first lines of code (5 by default, Tools › Options › Xora › Structure Map). Longer methods end with "… +N more lines".
+- Expanding a card (`›`) shows the methods it calls, in the order of their first call site, each with its own code. You can keep expanding. Opening it from a method shows that method's element with the method already expanded.
+- **Data:**
+  - Code comes from the element XML files: root methods, the class declaration, and form data source, data source field and control methods.
+  - Calls come from the existing downstream MethodCall query. No new SQL.
+- **Entry points:**
+  - Extensions › Xora › Show Structure Map, and the X++ editor right-click
+  - `Xora.ShowStructureMap <path>` and `Xora.Diagnostics structure <path>`
+  - The toolbar toggle (S), and a "Structure map" button in the Method Map and Element Map panels
+- **Bridge:** `focus` has an optional `view: "structure"`. There is a new `calls{id, instance}` message. Both are validated and covered by tests.
+
+**Verified:**
+
+| Check | Result |
+|---|---|
+| Debug build (VS 2026 toolchain) and VS 2022 toolchain build | ✅ |
+| 90 unit tests pass, including 27 new ones (code preview, XML reader, service on the fake xref, bridge validation, payload) | ✅ |
+| XML reader on real files: `SalesFormLetter` 179 methods (34 ms, then cached); `CustTable` form 174 methods incl. data source, field and control methods; `CustTable` table 222 methods | ✅ |
+| Page in headless Edge with a stubbed host: cards, code highlighting, tree connectors, expand → `calls` message → new cards placed one column right, selection, light/dark | ✅ |
+| All 20 integration tests against DYNAMICSXREFDB (run elevated; SQL Server admits only the elevated token) | ✅ |
+| `SalesFormLetter.run`: 179 methods, `run` expanded with 38/38 calls in source order; ~0.2–0.3 s | ✅ |
+| `CustTable` form: 174 methods; control 39/39, data source 42/42, data source field 49/49 methods resolved in xref | ✅ |
+
+**Verified in the VS 2026 experimental instance (DTE automation and DEBUG page hooks, screenshots):**
+
+| Check | Result |
+|---|---|
+| Structure Map from a method: class opened with the method expanded; 218 cards, 0 unsynced | ✅ |
+| Expand `FormletterService.run`: 35 calls, 99 ms; cards placed one column right | ✅ |
+| Open source from a card: D365 editor opens with the caret on the method (`SysOperationController.isInBatch`, line 1249) | ✅ |
+| Show Structure Map from the X++ editor (method under the caret) | ✅ |
+| S toggle from a Method Map and from an Element Map; `CustTable` table (222 methods) | ✅ |
+
+**Field-method paths:** xref records them as `/Forms/F/DataSources/DS/DataFields/Field/Methods/m` (verified with a read-only query). An earlier build used `Fields` and showed "calls unknown" for all 49 of them. Fixed and covered by the integration test.
+
+**Bug found and fixed:** cards stopped following the canvas when `requestAnimationFrame` stalled. The sync now runs inside Cytoscape's per-frame `render` event.
+
+**Not verified:**
+- Real mouse and keyboard use by a person. All interaction was driven by commands and hooks.
+
+**Limitations:**
+- Calls are static references from the last build.
+- Dynamic calls, Chain of Command wrappers and event handlers are not part of the Structure Map. Use the Method Map for CoC, handlers and overrides.
+- A method appears again under every caller that calls it. Recursion is marked, and a recursive card is not expanded further.
+- Up to 150 calls are loaded per method.
+
 ## 0a. Update 3: Visual Studio 2022 + 2026 (and later) support (2026-11-08)
 
 **Changes:**

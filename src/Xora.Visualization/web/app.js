@@ -16,8 +16,23 @@
   const COLUMN_GAP = 104;
   const ROW_GAP = 12;
 
+  // Structure Map card metrics; must match .card* rules in app.css.
+  const CARD = { w: 480, wOpen: 760, border: 2, head: 34, line: 16, codePad: 11, foot: 22, colGap: 80, rowGap: 8 };
+  // Element kinds with X++ code (ElementKindInfo.HasCode); only these get a Structure Map button.
+  const CODE_KINDS = new Set(['Class', 'Table', 'Form', 'View', 'Map', 'DataEntityView', 'Query']);
+  const XPP_KEYWORDS = new Set(('abstract as asc avg break breakpoint by case catch changecompany class client container continue count ' +
+    'crosscompany default delegate delete_from desc display div do edit else event exists extends false final finally firstfast firstonly ' +
+    'flush for forceliterals forcenestedloop forceplaceholders forceselectorder forupdate from group if implements in index insert_recordset ' +
+    'interface internal is join like maxof minof mod new next nofetch notexists null optimisticlock order outer pessimisticlock private ' +
+    'protected public readonly repeatableread retry return reverse select server static sum super switch this throw true try ttsabort ' +
+    'ttsbegin ttscommit update_recordset using validtimestate var void where while anytype boolean date int int64 real str guid ' +
+    'utcdatetime').split(' '));
+
   const state = {
     focus: null,
+    focusPath: null,
+    lastView: null,
+    structureSeq: 0,
     mode: 'method',
     members: [],
     history: [],
@@ -229,6 +244,12 @@
       { selector: 'edge.loop', style: { 'curve-style': 'bezier', 'loop-direction': '0deg', 'loop-sweep': '-70deg', 'control-point-step-size': 46 } },
       { selector: 'edge.labeled', style: { label: 'data(label)' } },
       { selector: 'edge:selected', style: { width: 2, 'line-color': c.accent, 'target-arrow-color': c.accent, label: 'data(label)' } },
+      // Structure Map: the canvas node is only a hit area; the HTML card (#cards) draws it.
+      {
+        selector: 'node.card',
+        style: { 'background-opacity': 0, 'border-width': 0, label: '', 'underlay-opacity': 0, 'background-image': 'none', 'transition-duration': 0 },
+      },
+      { selector: 'node.card:selected, node.card.match, node.card.hover', style: { 'border-width': 0, 'underlay-opacity': 0 } },
       { selector: '.faded', style: { opacity: 0.16 } },
       { selector: 'edge.faded', style: { opacity: 0.08 } },
     ];
@@ -469,17 +490,28 @@
     });
   }
 
+  let activeLayout = null;
+
   function runLayout(options) {
     const { animate = true, fit = false, after } = options || {};
+    // A layout started while another one is animating would be queued behind it and its positions lost.
+    if (activeLayout) {
+      const previous = activeLayout;
+      activeLayout = null;
+      previous.stop();
+    }
+
+    cy.nodes().stop(true);
     hideHandles();
     state.animating = true;
     const done = () => {
       state.animating = false;
+      syncCards();
       updateHandles();
       if (after) after();
     };
 
-    if (state.layout === 'layered') {
+    if (state.layout === 'layered' && state.mode !== 'structure') {
       const layout = cy.elements(':visible').layout({
         name: 'dagre', rankDir: 'LR', nodeSep: 14, rankSep: 96, edgeSep: 8, ranker: 'network-simplex',
         animate, animationDuration: 260, fit, padding: 64,
@@ -490,17 +522,19 @@
         applyCurves(pos);
         done();
       });
+      activeLayout = layout;
       layout.run();
       return;
     }
 
-    const pos = computeMindMap();
+    const pos = state.mode === 'structure' ? computeTree() : computeMindMap();
     applyCurves(pos);
     const layout = cy.layout({
       name: 'preset', positions: (n) => pos[n.id()] || n.position(), animate, animationDuration: 280,
       animationEasing: 'ease-out-cubic', fit, padding: 64,
     });
     layout.one('layoutstop', done);
+    activeLayout = layout;
     layout.run();
   }
 
@@ -545,6 +579,8 @@
       case 'loading': showLoading(msg.text); break;
       case 'graph': loadGraph(msg); break;
       case 'fragment': applyFragment(msg); break;
+      case 'structure': loadStructure(msg); break;
+      case 'structureCalls': applyStructureCalls(msg); break;
       case 'status': showError(msg.title, msg.text); break;
       case 'toast': toast(msg.text, msg.level); break;
       case 'showFinder': openFinder(msg.text); break;
@@ -569,28 +605,44 @@
     }
   }
 
-  function loadGraph(msg) {
+  /** Records the view being left in the Back history and resets the canvas for a new map. */
+  function beginMap(path, view) {
     closeFinder();
     $('progress').hidden = true;
     $('state-empty').hidden = true;
     $('state-error').hidden = true;
-    if (state.focus && state.focus !== msg.focus && !state.goingBack) {
-      state.history.push(state.focus);
+    const previousView = state.mode === 'structure' ? 'structure' : null;
+    if (state.focusPath && (state.focusPath !== path || previousView !== view) && !state.goingBack) {
+      state.history.push({ id: state.focusPath, view: previousView });
     }
 
     state.goingBack = false;
     $('btn-back').disabled = state.history.length === 0;
-    state.focus = msg.focus;
-    state.lastRequested = msg.focus;
-    state.counters = msg.counters || {};
-    state.source = msg.source || '';
-    state.elapsed = msg.elapsedMs || 0;
+    state.focusPath = path;
+    state.lastRequested = path;
+    state.lastView = view;
     state.pending.clear();
     state.meta.clear();
     cy.elements().remove();
+    clearCards();
     clearSearch();
+  }
 
-    state.mode = msg.mode || 'method';
+  function setMode(mode) {
+    state.mode = mode;
+    document.body.classList.toggle('mode-structure', mode === 'structure');
+    $('btn-structure').classList.toggle('active', mode === 'structure');
+    $('btn-layout').disabled = mode === 'structure';
+  }
+
+  function loadGraph(msg) {
+    beginMap(msg.focus, null);
+    state.focus = msg.focus;
+    state.counters = msg.counters || {};
+    state.source = msg.source || '';
+    state.elapsed = msg.elapsedMs || 0;
+
+    setMode(msg.mode || 'method');
     state.members = msg.members || [];
     addNodes(msg.nodes, null);
     addEdges(msg.edges);
@@ -648,13 +700,415 @@
     renderStatus();
   }
 
+  // ---------- structure map ----------
+  // Cards are instances ("s12"), not paths: the same method can appear under several callers.
+  function loadStructure(msg) {
+    beginMap(msg.selected || msg.focus, 'structure');
+    setMode('structure');
+    state.counters = msg.counters || {};
+    state.source = msg.source || '';
+    state.elapsed = msg.elapsedMs || 0;
+    state.members = [];
+
+    const root = addStructureNode(msg.root, null);
+    state.focus = root.id;
+    $('crumb-title').textContent = msg.selected ? msg.selected.split('/').slice(-3).filter((s, i) => i !== 1).join('.') : root.label;
+    $('crumb-mode').textContent = 'Structure Map';
+
+    runLayout({ animate: false });
+    cy.$(':selected').unselect();
+    const selected = msg.selected && [...state.meta.values()].find((m) => m.from === root.id && m.path === msg.selected);
+    if (selected) cy.getElementById(selected.id).select();
+    fitStructure(selected || root);
+    syncCards();
+    renderNotices(msg.notices);
+    renderStatus();
+    renderPanel(selected ? selected.id : root.id);
+    updateHandles();
+  }
+
+  /** Adds a card for a server node (and, recursively, its loaded children). */
+  function addStructureNode(n, parent) {
+    const instance = ++state.structureSeq;
+    const id = 's' + instance;
+    const m = {
+      id,
+      instance,
+      path: n.id,
+      label: n.label || '',
+      owner: n.owner || '',
+      kind: n.kind === 'element' ? 'element' : 'method',
+      rel: parent ? (parent.kind === 'element' ? 'member' : 'callee') : 'focus',
+      elementKind: n.elementKind,
+      module: n.module,
+      custom: !!n.custom,
+      code: n.code || [],
+      header: n.header,
+      access: n.access,
+      modifiers: n.modifiers || [],
+      returnType: n.returnType,
+      params: n.params,
+      open: false,
+      codeLines: n.codeLines || 0,
+      hasSource: !!n.hasSource,
+      calls: n.calls == null ? 0 : n.calls,
+      line: n.line || 0,
+      refs: n.refs || 0,
+      note: n.note,
+      total: n.total || 0,
+      depth: parent ? parent.depth + 1 : 0,
+      from: parent ? parent.id : null,
+      dir: parent ? 'down' : null,
+      lane: false,
+      col: parent ? parent.depth + 1 : 0,
+      loadedUp: true,
+      loadedDown: !!n.children,
+      order: state.meta.size,
+    };
+    m.recursive = !!parent && m.kind === 'method' && isAncestorPath(parent, m.path);
+    if (m.recursive) m.note = 'Recursive call: this method is already shown above in this branch.';
+    Object.assign(m, cardSize(m));
+    state.meta.set(id, m);
+    const start = parent ? cy.getElementById(parent.id).position() : { x: 0, y: 0 };
+    const search = `${m.label} ${m.owner} ${m.code.join(' ')}`;
+    // Connectors are drawn as SVG next to the cards (see syncCards), so canvas nodes have no edges here.
+    cy.add({ group: 'nodes', data: { id, display: '', w: m.w, h: m.h, label: m.label, owner: m.owner, search }, classes: 'card ' + m.kind, position: { x: start.x, y: start.y } });
+    renderCard(m);
+    if (n.children && !m.recursive) {
+      for (const child of n.children) addStructureNode(child, m);
+    }
+
+    return m;
+  }
+
+  function isAncestorPath(m, path) {
+    for (let a = m; a; a = a.from && state.meta.get(a.from)) {
+      if (a.path === path) return true;
+    }
+
+    return false;
+  }
+
+  function applyStructureCalls(msg) {
+    const id = 's' + msg.instance;
+    state.pending.delete(id + '|down');
+    const anchor = state.meta.get(id);
+    if (!anchor || state.mode !== 'structure') return;
+    if (msg.error) {
+      toast(msg.error, 'error');
+      updateHandles();
+      return;
+    }
+
+    const items = msg.items || [];
+    const before = new Set(state.meta.keys());
+    for (const item of items) addStructureNode(item, anchor);
+    anchor.loadedDown = true;
+    anchor.total = msg.total || 0;
+    if (msg.note) anchor.note = msg.note;
+    if (!items.length) toast(msg.note || `No calls recorded for ${anchor.label}`, 'info');
+    else if (msg.total > items.length) toast(`Showing the first ${items.length} of ${msg.total} calls of ${anchor.label}`, 'info');
+
+    const added = [...state.meta.keys()].filter((k) => !before.has(k));
+    runLayout({
+      after: () => {
+        if (!added.length) return;
+        const eles = cy.getElementById(anchor.id).union(cy.collection(added.slice(0, 6).map((k) => cy.getElementById(k))));
+        const box = eles.renderedBoundingBox();
+        if (box.x1 < 0 || box.y1 < 0 || box.x2 > cy.width() || box.y2 > cy.height()) {
+          cy.animate({ center: { eles } }, { duration: 260, complete: updateHandles });
+        }
+      },
+    });
+    renderPanel(selectedId() || state.focus);
+    renderStatus();
+  }
+
+  /** Collapsed cards are one line (the signature); an open card shows the whole method below it. */
+  function cardSize(m) {
+    let h = CARD.border + CARD.head;
+    if (m.open && m.code.length) h += m.code.length * CARD.line + CARD.codePad;
+    if (cardFooter(m)) h += CARD.foot;
+    return { w: m.open ? CARD.wOpen : CARD.w, h };
+  }
+
+  function cardFooter(m) {
+    if (!m.open) return null;
+    if (m.kind === 'method' && !m.hasSource) return { text: m.note || 'No X++ source found' };
+    const more = m.codeLines - m.code.length;
+    if (more > 0) return { text: `… +${more} more line${more === 1 ? '' : 's'} · double-click to open the source` };
+    return null;
+  }
+
+  /** Opens or closes a card's code in place and reflows the tree. */
+  function toggleCode(id, force) {
+    const m = state.meta.get(id);
+    if (!m || !m.instance) return;
+    const open = force == null ? !m.open : force;
+    if (open === !!m.open) return;
+    m.open = open;
+    Object.assign(m, cardSize(m));
+    cy.getElementById(id).data({ w: m.w, h: m.h });
+    const el = cardEls.get(id);
+    if (el) {
+      el.classList.toggle('open', m.open);
+      el.style.width = m.w + 'px';
+      el.style.height = m.h + 'px';
+      el.innerHTML = cardHtml(m);
+    }
+
+    runLayout();
+    renderPanel(selectedId() || state.focus);
+  }
+
+  /**
+   * Tree layout: each card is top-aligned with its first child; children stack below each other in source order and
+   * start one gap to the right of their parent (cards have different widths when open).
+   */
+  function computeTree() {
+    const pos = {};
+    const children = new Map();
+    for (const m of state.meta.values()) {
+      if (!m.from) continue;
+      if (!children.has(m.from)) children.set(m.from, []);
+      children.get(m.from).push(m);
+    }
+
+    for (const list of children.values()) list.sort((a, b) => a.order - b.order);
+    const place = (m, top, left) => {
+      pos[m.id] = { x: left + m.w / 2, y: top + m.h / 2 };
+      let bottom = top + m.h;
+      let y = top;
+      for (const child of children.get(m.id) || []) {
+        const end = place(child, y, left + m.w + CARD.colGap);
+        bottom = Math.max(bottom, end);
+        y = end + CARD.rowGap;
+      }
+
+      return bottom;
+    };
+
+    const root = state.meta.get(state.focus);
+    if (root) place(root, 0, 0);
+    return pos;
+  }
+
+  /** Opens at a readable zoom with the given card near the top left (its calls are to its right). */
+  function fitStructure(m) {
+    const zoom = 0.85;
+    cy.zoom(zoom);
+    const p = cy.getElementById(m.id).position();
+    cy.pan({ x: 40 - (p.x - m.w / 2) * zoom, y: 72 - (p.y - m.h / 2) * zoom });
+  }
+
+  // HTML cards. Text is always escaped; code is tokenized for light X++ highlighting.
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const cardEls = new Map();
+  const wireEls = new Map(); // child card id -> connector path from its parent
+
+  function wireLayer() {
+    let svg = $('cards').querySelector('svg.wires');
+    if (!svg) {
+      svg = document.createElementNS(SVG_NS, 'svg');
+      svg.setAttribute('class', 'wires');
+      $('cards').prepend(svg); // painted below the cards
+    }
+
+    return svg;
+  }
+
+  function renderCard(m) {
+    const el = document.createElement('div');
+    el.className = 'card ' + (m.kind === 'element' ? 'root' : m.depth >= 2 ? 'call' : 'member') + (m.open ? ' open' : '');
+    el.style.width = m.w + 'px';
+    el.style.height = m.h + 'px';
+    el.innerHTML = cardHtml(m);
+    $('cards').appendChild(el);
+    cardEls.set(m.id, el);
+    if (m.from) {
+      const wire = document.createElementNS(SVG_NS, 'path');
+      wire.setAttribute('class', 'wire ' + (m.depth >= 2 ? 'call' : 'member'));
+      wireLayer().appendChild(wire);
+      wireEls.set(m.id, wire);
+    }
+  }
+
+  function removeCard(id) {
+    for (const map of [cardEls, wireEls]) {
+      const el = map.get(id);
+      if (el) {
+        el.remove();
+        map.delete(id);
+      }
+    }
+  }
+
+  function clearCards() {
+    cardEls.clear();
+    wireEls.clear();
+    $('cards').innerHTML = '';
+  }
+
+  /** Orthogonal connector from the parent's header (right side) to the child's header (left side), rounded corners. */
+  function wirePath(parentPos, parent, childPos, child, arrow) {
+    const header = CARD.head / 2 + 1;
+    const x0 = parentPos.x + parent.w / 2;
+    const y0 = parentPos.y - parent.h / 2 + header;
+    const x1 = childPos.x - child.w / 2;
+    const y1 = childPos.y - child.h / 2 + header;
+    const xt = x0 + CARD.colGap / 2;
+    const dy = y1 - y0;
+    const r = Math.min(8, Math.abs(dy) / 2);
+    const s = Math.sign(dy);
+    const d = Math.abs(dy) < 1
+      ? `M${x0} ${y0} H${x1}`
+      : `M${x0} ${y0} H${xt - r} Q${xt} ${y0} ${xt} ${y0 + s * r} V${y1 - s * r} Q${xt} ${y1} ${xt + r} ${y1} H${x1}`;
+    return arrow ? `${d} M${x1 - 6} ${y1 - 4} L${x1} ${y1} L${x1 - 6} ${y1 + 4}` : d;
+  }
+
+  function cardHtml(m) {
+    const badges = [];
+    if (m.line > 0) badges.push(`<span title="First call in the parent method">line ${m.line}</span>`);
+    if (m.kind === 'element') badges.push(`<span>${state.counters.methods ?? 0} methods</span>`);
+    else if (m.recursive) badges.push('<span class="warn">recursive</span>');
+    else if (m.calls > 0) badges.push(`<span class="calls">${m.calls} call${m.calls === 1 ? '' : 's'}</span>`);
+    else if (m.calls < 0) badges.push('<span class="warn" title="Not in the cross-reference database">calls unknown</span>');
+    else badges.push('<span>no calls</span>');
+    if (m.module && m.custom) badges.push(`<span class="custom" title="Custom code">${esc(m.module)}</span>`);
+
+    const foot = cardFooter(m);
+    const code = m.open && m.code.length
+      ? `<div class="card-code">${m.code.map((l) => `<div class="ln">${highlightXpp(l) || ' '}</div>`).join('')}</div>`
+      : '';
+    const chevron = `<span class="chev" title="${m.open ? 'Hide code' : 'Show code'} (click)">${m.open ? '▾' : '▸'}</span>`;
+    return `<div class="card-head">${chevron}${signatureHtml(m)}<div class="card-badges">${badges.join('')}</div></div>${code}${foot ? `<div class="card-foot">${esc(foot.text)}</div>` : ''}`;
+  }
+
+  /** One line: access, modifiers, return type, [owner.]name(parameters); for the root the element declaration. */
+  function signatureHtml(m) {
+    if (m.kind === 'element') {
+      const header = m.header || `${(m.elementKind || '').toLowerCase()} ${m.label}`;
+      return `<span class="acc acc-kind">${esc((m.owner || m.elementKind || '').toLowerCase())}</span><span class="sig">${highlightXpp(header)}</span>`;
+    }
+
+    // Calls into other elements (and nested form members) show their owner before the name.
+    let root = m;
+    while (root.from && state.meta.has(root.from)) root = state.meta.get(root.from);
+    const inner = m.owner.includes(' › ') ? m.owner.slice(m.owner.indexOf(' › ') + 3) : null;
+    const prefix = m.depth >= 2 && (!root || m.owner.split(' › ')[0] !== root.label) ? m.owner.replace(' › ', '.') : inner;
+    const access = m.access
+      ? `<span class="acc acc-${esc(m.access)}">${esc(m.access)}</span>`
+      : (m.hasSource ? '<span class="acc acc-implicit" title="No access modifier written: public by default">public</span>' : '');
+    const modifiers = (m.modifiers || []).map((x) => `<span class="mod">${esc(x)}</span>`).join('');
+    const returnType = m.returnType ? `<span class="ret">${esc(m.returnType)}</span>` : '';
+    const params = m.hasSource && m.params != null ? esc(m.params) : (m.hasSource ? '' : '…');
+    return `${access}${modifiers}${returnType}<span class="sig">${prefix ? `<span class="owner-prefix">${esc(prefix)}.</span>` : ''}<span class="name">${esc(m.label)}</span><span class="params">(${params})</span></span>`;
+  }
+
+  /** Escapes and lightly highlights one line of X++ (keywords, strings, comments, numbers). Not a parser. */
+  function highlightXpp(line) {
+    const trimmed = line.trimStart();
+    if (trimmed.startsWith('/*') || trimmed.startsWith('*')) return `<span class="tk-com">${esc(line)}</span>`;
+    const pattern = /(\/\/.*$)|("(?:[^"\\]|\\.)*"?|'(?:[^'\\]|\\.)*'?)|(\b\d+(?:\.\d+)?\b)|([A-Za-z_]\w*)|([^A-Za-z_\d"'/]+|.)/g;
+    let out = '';
+    let match;
+    while ((match = pattern.exec(line)) !== null) {
+      const [text, comment, string, number, word] = match;
+      if (comment) out += `<span class="tk-com">${esc(text)}</span>`;
+      else if (string) out += `<span class="tk-str">${esc(text)}</span>`;
+      else if (number) out += `<span class="tk-num">${esc(text)}</span>`;
+      else if (word && XPP_KEYWORDS.has(word.toLowerCase())) out += `<span class="tk-kw">${esc(text)}</span>`;
+      else out += esc(text);
+    }
+
+    return out;
+  }
+
+  /**
+   * Keeps the HTML cards on top of their canvas nodes (pan, zoom, layout animation) and mirrors node state.
+   * Runs inside Cytoscape's per-frame 'render' event; requestAnimationFrame is not used because it can stall while
+   * the page is hidden, which left cards unsynced.
+   */
+  function syncCards() {
+    if (state.mode !== 'structure') return;
+    const pan = cy.pan();
+    $('cards').style.transform = `translate(${pan.x}px, ${pan.y}px) scale(${cy.zoom()})`;
+    for (const [id, el] of cardEls) {
+      const node = cy.getElementById(id);
+      const m = state.meta.get(id);
+      if (!node.length || !m) continue;
+      const p = node.position();
+      el.style.transform = `translate(${p.x - m.w / 2}px, ${p.y - m.h / 2}px)`;
+      el.classList.toggle('selected', node.selected());
+      el.classList.toggle('hover', node.hasClass('hover'));
+      el.classList.toggle('match', node.hasClass('match'));
+      el.classList.toggle('faded', node.hasClass('faded'));
+      el.classList.toggle('hidden', node.hasClass('hidden'));
+      const wire = wireEls.get(id);
+      const parentNode = m.from && cy.getElementById(m.from);
+      if (wire && parentNode && parentNode.length) {
+        wire.setAttribute('d', wirePath(parentNode.position(), state.meta.get(m.from), p, m, m.depth >= 2));
+        wire.classList.toggle('active', node.selected() || parentNode.selected());
+        wire.classList.toggle('hidden', node.hasClass('hidden'));
+      }
+    }
+  }
+
+  cy.on('render', syncCards);
+
+  function renderStructurePanel(m) {
+    const isRoot = m.kind === 'element';
+    const parent = m.from && state.meta.get(m.from);
+    const chips = [
+      m.elementKind ? `<span class="chip">${esc(m.elementKind)}</span>` : '',
+      m.module ? `<span class="chip">${esc(m.module)}</span>` : '',
+      m.module ? (m.custom ? '<span class="chip custom">Custom</span>' : '<span class="chip">Microsoft</span>') : '',
+    ].join('');
+    const down = handleState(m, 'down');
+    const element = isRoot ? m.path : elementOf(m.path);
+    const signature = isRoot
+      ? m.header
+      : (m.hasSource ? `${[m.access, ...(m.modifiers || []), m.returnType].filter(Boolean).join(' ')} ${m.label}(${m.params || ''})`.trim() : null);
+    const facts = [
+      isRoot ? ['Methods', String(state.counters.methods ?? 0)] : null,
+      !isRoot ? ['Calls', m.calls < 0 ? 'unknown (not in cross-reference)' : String(m.calls)] : null,
+      m.hasSource ? ['Lines', String(m.codeLines)] : null,
+      parent && parent.kind === 'method' ? ['Called from', `${parent.owner}.${parent.label}${m.line > 0 ? `, line ${m.line}` : ''}${m.refs > 1 ? ` (${m.refs}×)` : ''}`] : null,
+      m.loadedDown && m.total > 0 ? ['Shown', `${[...state.meta.values()].filter((x) => x.from === m.id).length} of ${m.total} calls`] : null,
+    ].filter(Boolean);
+    return `
+      <div class="rel-tag ${isRoot ? 'focus' : m.depth >= 2 ? 'callee' : 'caller'}"><i></i>${isRoot ? 'Element' : m.depth >= 2 ? 'Call' : 'Method'}</div>
+      <h2>${esc(m.label)}</h2>
+      <div class="owner">${esc(m.owner)}</div>
+      <div class="chips">${chips}</div>
+      <div class="section"><div class="actions">
+        <button class="primary wide" data-action="open">${isRoot && m.elementKind !== 'Class' ? 'Open designer' : 'Open source'}</button>
+        ${m.code.length ? `<button class="wide" data-action="code">${m.open ? 'Hide code' : 'Show code'}</button>` : ''}
+        ${down && down !== 'busy' ? `<button class="wide" data-action="down">${down === 'collapse' ? 'Hide calls' : 'Show calls'}</button>` : ''}
+        ${parent && parent.kind === 'method' && m.line > 0 ? `<button class="wide" data-action="callsite">Open call site · line ${m.line}</button>` : ''}
+        ${isRoot ? '' : `<button data-action="methodmap" data-target="${esc(m.path)}">Method map</button>`}
+        ${element ? `<button data-action="element" data-target="${esc(element)}">Element map</button>` : ''}
+        ${!isRoot && m.depth >= 2 && element && element !== (state.meta.get(state.focus) || {}).path ? `<button class="wide" data-action="structure" data-target="${esc(m.path)}">Structure map · ${esc(element.split('/')[2])}</button>` : ''}
+      </div></div>
+      ${signature ? `<div class="section"><div class="section-title">${isRoot ? 'Declaration' : 'Signature'}</div><div class="path signature">${highlightXpp(signature)}</div></div>` : ''}
+      ${facts.length ? `<div class="section"><div class="facts">${facts.map(([k, v]) => `<span>${esc(k)}</span><b>${esc(v)}</b>`).join('')}</div></div>` : ''}
+      ${m.note ? `<div class="note">${esc(m.note)}</div>` : ''}
+      <div class="section">
+        <div class="section-title">${isRoot ? 'Element' : 'Cross-reference path'}</div>
+        <div class="path">${esc(m.path)}</div>
+        ${isRoot ? '<div class="note">Methods are listed A–Z with the first lines of their code from the element files. Expanding a method shows the methods it calls, in the order of their first call site, as recorded in the cross-reference database at the last build. Dynamic calls (callObject, SysExtension, delegates, menu items, methods called by name), Chain of Command wrappers and event handlers are not shown here; use the Method Map for CoC, handlers and overrides.</div>' : ''}
+      </div>`;
+  }
+
   // ---------- expand / collapse ----------
   function expand(id, dir, offset) {
     const key = id + '|' + dir;
     if (state.pending.has(key)) return;
     state.pending.add(key);
     updateHandles();
-    send({ type: 'expand', id, dir, offset: offset || 0 });
+    const m = state.meta.get(id);
+    if (state.mode === 'structure') send({ type: 'calls', id: m.path, instance: m.instance });
+    else send({ type: 'expand', id, dir, offset: offset || 0 });
   }
 
   function childrenOf(id, dir) {
@@ -686,6 +1140,7 @@
     for (const id of ids) {
       cy.getElementById(id).remove();
       state.meta.delete(id);
+      removeCard(id);
     }
   }
 
@@ -697,6 +1152,7 @@
 
   function handleState(m, dir) {
     if (!m || m.kind !== 'method') return null;
+    if (state.mode === 'structure' && (dir === 'up' || m.recursive || (!m.loadedDown && m.calls <= 0))) return null;
     if (state.pending.has(m.id + '|' + dir)) return 'busy';
     const loaded = dir === 'up' ? m.loadedUp : m.loadedDown;
     if (!loaded) return 'expand';
@@ -756,7 +1212,8 @@
       cy.elements().removeClass('faded labeled');
       if (!node) return;
       const near = node.closedNeighborhood();
-      cy.elements().not(near).addClass('faded');
+      // Structure Map is read as a whole tree; selection only labels the card's call lines.
+      if (state.mode !== 'structure') cy.elements().not(near).addClass('faded');
       near.edges().addClass('labeled');
     });
   }
@@ -764,7 +1221,7 @@
   function openNode(id) {
     const m = state.meta.get(id);
     if (!m || (m.kind !== 'method' && m.kind !== 'element')) return;
-    send({ type: 'open', id, module: m.module || undefined });
+    send({ type: 'open', id: m.path || m.id, module: m.module || undefined });
     toast(m.kind === 'element' ? `Opening ${m.label}…` : `Opening ${m.owner}.${m.label}…`, 'info');
   }
 
@@ -773,8 +1230,16 @@
     const target = state.meta.get(edge.target().id());
     if (!source || source.kind !== 'method') return;
     const line = edge.data('line');
-    send({ type: 'open', id: source.id, module: source.module || undefined, line: line > 0 ? line : undefined, callTarget: line > 0 && target ? target.label : undefined });
+    send({ type: 'open', id: source.path || source.id, module: source.module || undefined, line: line > 0 ? line : undefined, callTarget: line > 0 && target ? target.label : undefined });
     toast(`Opening call in ${source.owner}.${source.label}…`, 'info');
+  }
+
+  /** Structure Map: opens the parent method at the line where it first calls this card's method. */
+  function openCallSite(m) {
+    const parent = m && m.from && state.meta.get(m.from);
+    if (!parent || parent.kind !== 'method' || !(m.line > 0)) return;
+    send({ type: 'open', id: parent.path, module: parent.module || undefined, line: m.line, callTarget: m.label });
+    toast(`Opening call in ${parent.owner}.${parent.label}…`, 'info');
   }
 
   cy.on('select', 'node', (e) => {
@@ -807,7 +1272,17 @@
     }
   });
   cy.on('tap', 'node.category', (e) => toggleCategory(e.target.id()));
-  cy.on('dbltap', 'node', (e) => openNode(e.target.id()));
+  // Structure Map: a click opens/closes the card's code; a double-click opens the source instead (the pending toggle is dropped).
+  let cardTapTimer = 0;
+  cy.on('tap', 'node.card', (e) => {
+    const id = e.target.id();
+    clearTimeout(cardTapTimer);
+    cardTapTimer = setTimeout(() => toggleCode(id), 240);
+  });
+  cy.on('dbltap', 'node', (e) => {
+    clearTimeout(cardTapTimer);
+    openNode(e.target.id());
+  });
   cy.on('dbltap', 'edge', (e) => openEdge(e.target));
   cy.on('mouseover', 'node', (e) => { e.target.addClass('hover'); $('cy').style.cursor = 'pointer'; });
   cy.on('mouseout', 'node', (e) => { e.target.removeClass('hover'); $('cy').style.cursor = ''; });
@@ -854,6 +1329,11 @@
     }).join('');
     const extra = edges.length > 8 ? `<div class="relation meta">+${edges.length - 8} more relationships</div>` : '';
 
+    if (state.mode === 'structure') {
+      body.innerHTML = renderStructurePanel(m);
+      return;
+    }
+
     if (m.kind === 'category') {
       body.innerHTML = renderCategoryPanel(m);
       return;
@@ -891,6 +1371,7 @@
           ${up && up !== 'busy' ? `<button data-action="up">${up === 'collapse' ? 'Hide callers' : 'Show callers'}</button>` : ''}
           ${down && down !== 'busy' ? `<button data-action="down">${down === 'collapse' ? 'Hide calls' : 'Show calls'}</button>` : ''}
           ${ownerElement ? `<button class="wide" data-action="element" data-target="${esc(ownerElement)}">Element map · ${esc(ownerElement.split('/')[2])}</button>` : ''}
+          <button class="wide" data-action="structure" data-target="${esc(m.id)}">Structure map</button>
         </div>
       </div>
       ${relations ? `<div class="section"><div class="section-title">Relationships</div>${relations}${extra}</div>` : ''}
@@ -947,6 +1428,7 @@
       <div class="section"><div class="actions">
         <button class="primary wide" data-action="open">${m.elementKind === 'Class' ? 'Open source' : 'Open designer'}</button>
         ${isFocus ? '' : '<button class="wide" data-action="focus">Element map here</button>'}
+        ${CODE_KINDS.has(m.elementKind) ? `<button class="wide" data-action="structure" data-target="${esc(m.id)}">Structure map</button>` : ''}
       </div></div>
       ${relation}
       ${counters}
@@ -977,7 +1459,10 @@
     if (!action || !id) return;
     if (action === 'open') openNode(id);
     else if (action === 'focus') send({ type: 'focus', id });
-    else if (action === 'element') send({ type: 'focus', id: button.dataset.target });
+    else if (action === 'element' || action === 'methodmap') send({ type: 'focus', id: button.dataset.target });
+    else if (action === 'structure') send({ type: 'focus', id: button.dataset.target, view: 'structure' });
+    else if (action === 'callsite') openCallSite(state.meta.get(id));
+    else if (action === 'code') toggleCode(id);
     else if (action === 'toggle') toggleCategory(id);
     else if (action === 'up' || action === 'down') {
       const s = handleState(state.meta.get(id), action);
@@ -996,6 +1481,13 @@
   // ---------- status, notices, toast ----------
   function renderStatus() {
     const c = state.counters;
+    if (state.mode === 'structure') {
+      $('statusline').textContent = state.focus
+        ? [`${c.methods ?? 0} methods`, `${state.meta.size} cards on map`, state.elapsed ? `${state.elapsed} ms` : '', state.source].filter(Boolean).join('  ·  ')
+        : '';
+      return;
+    }
+
     if (state.mode === 'element') {
       const groups = [...state.meta.values()].filter((m) => m.kind === 'category');
       const related = groups.reduce((sum, g) => sum + g.count, 0);
@@ -1043,6 +1535,7 @@
     $('state-empty').hidden = true;
     cy.elements().remove();
     state.meta.clear();
+    clearCards();
     hideHandles();
     $('panel-body').innerHTML = '';
     $('statusline').textContent = '';
@@ -1064,7 +1557,7 @@
         return;
       }
 
-      const matches = cy.nodes().filter((n) => !n.hasClass('more') && `${n.data('label')} ${n.data('owner')}`.toLowerCase().includes(q));
+      const matches = cy.nodes().filter((n) => !n.hasClass('more') && (n.data('search') || `${n.data('label')} ${n.data('owner')}`).toLowerCase().includes(q));
       state.matches = matches.map((n) => n.id());
       matches.addClass('match');
       if (!selectedId()) {
@@ -1160,7 +1653,8 @@
     const item = state.finderItems[index];
     if (!item) return;
     closeFinder();
-    send({ type: 'focus', id: item.id });
+    // The Structure Map stays the active view when picking another element or method.
+    send({ type: 'focus', id: item.id, view: state.mode === 'structure' ? 'structure' : undefined });
   }
 
   $('finder-input').addEventListener('input', finderQuery);
@@ -1182,11 +1676,27 @@
     $('btn-back').disabled = state.history.length === 0;
     if (previous) {
       state.goingBack = true;
-      send({ type: 'focus', id: previous });
+      send({ type: 'focus', id: previous.id, view: previous.view || undefined });
     }
   }
 
+  /** Switches between the Structure Map and the Method/Element Map of the same method or element. */
+  function toggleStructure() {
+    if (state.mode === 'structure') {
+      const m = state.meta.get(selectedId());
+      const target = m && m.kind === 'method' ? m.path : state.focusPath;
+      if (target) send({ type: 'focus', id: target });
+      return;
+    }
+
+    const m = state.meta.get(selectedId());
+    const target = m && (m.kind === 'method' || m.kind === 'element') ? m.id : state.focus;
+    if (target) send({ type: 'focus', id: target, view: 'structure' });
+    else openFinder('Search for a class, table or method to open its Structure Map.');
+  }
+
   function toggleLayout() {
+    if (state.mode === 'structure') return;
     state.layout = state.layout === 'mindmap' ? 'layered' : 'mindmap';
     $('btn-layout').classList.toggle('active', state.layout === 'layered');
     toast(state.layout === 'layered' ? 'Layered layout' : 'Mind map layout', 'info');
@@ -1200,9 +1710,11 @@
   $('btn-fit').addEventListener('click', () => fitAll());
   $('btn-center').addEventListener('click', centerFocus);
   $('btn-layout').addEventListener('click', toggleLayout);
+  $('btn-structure').addEventListener('click', toggleStructure);
   $('btn-panel').addEventListener('click', () => togglePanel());
   $('btn-retry').addEventListener('click', () => {
-    if (state.lastRequested || state.focus) send({ type: 'focus', id: state.lastRequested || state.focus });
+    const id = state.lastRequested || state.focusPath;
+    if (id) send({ type: 'focus', id, view: state.lastView || undefined });
     else openFinder();
   });
 
@@ -1219,10 +1731,12 @@
       case 'f': case 'F': fitAll(); break;
       case 'c': case 'C': centerFocus(); break;
       case 'l': case 'L': if (state.focus) toggleLayout(); break;
+      case 's': case 'S': toggleStructure(); break;
       case 'd': case 'D': togglePanel(); break;
       case '/': e.preventDefault(); $('search').focus(); break;
       case 'Escape': cy.$(':selected').unselect(); break;
       case 'Enter': if (id) openNode(id); break;
+      case ' ': if (id && state.mode === 'structure') { e.preventDefault(); toggleCode(id); } break;
       case 'Backspace': back(); break;
       case 'ArrowLeft':
         if (e.altKey) back();
@@ -1271,6 +1785,24 @@
       case 'theme': applyTheme({ dark: msg.arg !== 'light', background: msg.arg === 'light' ? '#f5f5f5' : '#1f1f1f' }); report('theme ' + msg.arg); break;
       case 'state': report('state'); break;
       case 'toggle': toggleCategory(id); report('toggle ' + id + ' collapsed=' + (state.meta.get(id) || {}).collapsed); break;
+      case 'structure': toggleStructure(); report('structure toggle from ' + state.mode); break;
+      case 'code': toggleCode(id); setTimeout(() => report(`code ${id} open=${(state.meta.get(id) || {}).open} h=${(state.meta.get(id) || {}).h}`), 400); break;
+      case 'cards': {
+        // Lists Structure Map cards (instance|depth|name|owner|calls|loaded|code shown/total) in log-sized chunks.
+        const unsynced = [...cardEls.values()].filter((el) => !el.style.transform).length;
+        const minDepth = Number(msg.arg) || 0;
+        const rows = [...state.meta.values()].filter((m) => m.instance && m.depth >= minDepth).map((m) =>
+          `${m.id}|d${m.depth}|${m.label}|${m.owner}|c=${m.calls}|${m.loadedDown ? 'L' : '-'}|${m.code.length}/${m.codeLines}${m.recursive ? '|R' : ''}`);
+        report(`cards mode=${state.mode} count=${rows.length} dom=${cardEls.size} wires=${wireEls.size} unsynced=${unsynced} title=${$('crumb-title').textContent}`);
+        let chunk = '';
+        for (const row of rows.slice(0, 120)) {
+          if (chunk.length + row.length > 440) { send({ type: 'log', text: 'cards: ' + chunk }); chunk = ''; }
+          chunk += row + ' ; ';
+        }
+
+        if (chunk) send({ type: 'log', text: 'cards: ' + chunk });
+        break;
+      }
       case 'open': openNode(id); report('open ' + id); break;
       case 'openEdge': {
         const edge = cy.getElementById(id).connectedEdges().filter((e) => e.source().id() === id && e.data('line') > 0)[0];

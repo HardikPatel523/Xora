@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Xora.Core;
@@ -117,6 +118,67 @@ namespace Xora.Tests
         {
             Assert.IsFalse(BridgeProtocol.TryParse(json, out _, out var error));
             Assert.IsNotNull(error);
+        }
+
+        [TestMethod]
+        public void Parses_FocusWithStructureView()
+        {
+            Assert.IsTrue(BridgeProtocol.TryParse("{\"type\":\"focus\",\"id\":\"/Classes/A\",\"view\":\"structure\"}", out var m, out _));
+            Assert.AreEqual(BridgeProtocol.StructureView, m.View);
+            Assert.IsTrue(BridgeProtocol.TryParse("{\"type\":\"focus\",\"id\":\"/Classes/A/Methods/b\"}", out var plain, out _));
+            Assert.IsNull(plain.View, "no view opens the Method or Element Map");
+        }
+
+        [TestMethod]
+        public void Parses_Calls()
+        {
+            Assert.IsTrue(BridgeProtocol.TryParse("{\"type\":\"calls\",\"id\":\"/Forms/F/DataSources/D/Methods/active\",\"instance\":42}", out var m, out _));
+            Assert.AreEqual("calls", m.Type);
+            Assert.AreEqual("/Forms/F/DataSources/D/Methods/active", m.Id);
+            Assert.AreEqual(42, m.Instance);
+        }
+
+        [DataTestMethod]
+        [DataRow("{\"type\":\"focus\",\"id\":\"/Classes/A\",\"view\":\"graph\"}")]
+        [DataRow("{\"type\":\"focus\",\"id\":\"/Classes/A\",\"view\":5}")]
+        [DataRow("{\"type\":\"focus\",\"id\":\"/Classes/A\",\"view\":\"<script>\"}")]
+        [DataRow("{\"type\":\"calls\",\"id\":\"/Classes/A\",\"instance\":1}")]
+        [DataRow("{\"type\":\"calls\",\"id\":\"/Classes/A/Methods/b\"}")]
+        [DataRow("{\"type\":\"calls\",\"id\":\"/Classes/A/Methods/b\",\"instance\":0}")]
+        [DataRow("{\"type\":\"calls\",\"id\":\"/Classes/A/Methods/b\",\"instance\":-3}")]
+        [DataRow("{\"type\":\"calls\",\"id\":\"/Classes/A/Methods/b\",\"instance\":\"1; drop\"}")]
+        [DataRow("{\"type\":\"calls\",\"id\":\"../../Windows/Methods/b\",\"instance\":1}")]
+        public void Rejects_InvalidStructureMessages(string json)
+        {
+            Assert.IsFalse(BridgeProtocol.TryParse(json, out _, out var error));
+            Assert.IsNotNull(error);
+        }
+
+        [TestMethod]
+        public void StructurePayload_UsesClientNames()
+        {
+            var map = new StructureMap { FocusId = "/Classes/A", SelectedId = "/Classes/A/Methods/run" };
+            map.Root = new StructureNode
+            {
+                Id = "/Classes/A", Label = "A", Kind = "element",
+                Children = new List<StructureNode>
+                {
+                    new StructureNode { Id = "/Classes/A/Methods/run", Label = "run", Code = new[] { "void run()", "{" }, CodeLines = 9, HasSource = true, Calls = 2 },
+                },
+            };
+            var payload = StructurePayload.Create(map, "db");
+            Assert.AreEqual("structure", payload["type"]);
+            Assert.AreEqual("/Classes/A/Methods/run", payload["selected"]);
+            var root = (Dictionary<string, object>)payload["root"];
+            var child = ((List<Dictionary<string, object>>)root["children"])[0];
+            Assert.AreEqual(9, child["codeLines"]);
+            Assert.AreEqual(2, child["calls"]);
+            Assert.IsNull(child["children"], "children that are not loaded serialize as null");
+
+            var calls = StructurePayload.Calls(7, null, "boom");
+            Assert.AreEqual(7, calls["instance"]);
+            Assert.AreEqual("boom", calls["error"]);
+            Assert.AreEqual(0, ((System.Collections.IList)calls["items"]).Count);
         }
 
         [TestMethod]

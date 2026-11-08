@@ -138,6 +138,97 @@ namespace Xora.Vsix
             }
         }
 
+        /// <summary>
+        /// Shows the Structure Map for an element path (all its methods, A–Z, with code) or a method path (its element,
+        /// with that method already expanded into the methods it calls).
+        /// </summary>
+        public async Task ShowStructureMapAsync(string path)
+        {
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+            await EnsureViewAsync();
+            if (!ElementPath.TryParse(path, out var parsed))
+            {
+                Post(Status("error", "Not a valid element or method path", "Expected a path such as /Classes/SalesFormLetter or /Classes/SalesFormLetter/Methods/run."));
+                return;
+            }
+
+            focusCts.Cancel();
+            focusCts = new CancellationTokenSource();
+            var token = focusCts.Token;
+            Post(new Dictionary<string, object> { ["type"] = "loading", ["text"] = parsed.Display });
+
+            try
+            {
+                var current = await GetSessionAsync(token);
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(token);
+                if (!current.Status.Available)
+                {
+                    PostXRefUnavailable(current);
+                    return;
+                }
+
+                var options = package.Options.ToStructureMapOptions();
+                var watch = Stopwatch.StartNew();
+                var map = await Task.Run(() => current.StructureService.BuildAsync(parsed.Value, options, token), token);
+                Remember(map.Root);
+                if (!current.Status.SchemaVersionKnown)
+                {
+                    map.Notices.Add(new Notice(NoticeLevel.Warning, $"Unrecognized cross-reference schema version {current.Status.SchemaVersion}. Results may be incomplete."));
+                }
+
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(token);
+                Post(StructurePayload.Create(map, current.Xref.Description));
+                XoraLog.Info($"Structure Map {parsed.Display}: {map.Root.Children?.Count ?? 0} methods, engine {map.ElapsedMilliseconds} ms, total {watch.ElapsedMilliseconds} ms");
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex) when (!(ex is OutOfMemoryException))
+            {
+                await ReportErrorAsync("Could not build the Structure Map", ex);
+            }
+        }
+
+        /// <summary>Shows the Structure Map for the method under the caret, or for the element open in the X++ editor.</summary>
+        public async Task ShowStructureFromEditorAsync()
+        {
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+            var snapshot = EditorAccess.GetActiveSnapshot();
+            var context = EditorAccess.GetXppContext(snapshot);
+            XoraLog.Info("Editor context (structure): " + (context?.ToString() ?? "no X++ editor"));
+            if (context == null || (context.CandidatePaths.Count == 0 && context.ElementCandidates.Count == 0))
+            {
+                await ShowFinderAsync(context == null ? "No X++ editor is active. Search for a class, table or method." : "Could not determine the element in this editor. Search for it instead.");
+                return;
+            }
+
+            var candidates = context.CandidatePaths.Count > 0 ? context.CandidatePaths : context.ElementCandidates;
+            var path = candidates[0];
+            try
+            {
+                var current = await GetSessionAsync(CancellationToken.None);
+                if (current.Status.Available)
+                {
+                    foreach (var candidate in candidates)
+                    {
+                        var parsed = ElementPath.Parse(candidate);
+                        var names = parsed.IsMethod ? new[] { candidate } : ElementKinds.XRefNamesFor(parsed);
+                        if ((await current.Xref.ResolveAsync(names, CancellationToken.None)).Count > 0)
+                        {
+                            path = candidate;
+                            break;
+                        }
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is SqlException || ex is InvalidOperationException)
+            {
+                XoraLog.Warn("Could not resolve editor context candidates: " + ex.Message);
+            }
+
+            await ShowStructureMapAsync(path);
+        }
+
         /// <summary>Shows the Element Map for the class/table/form open in the X++ editor; falls back to the finder.</summary>
         public async Task ShowElementFromEditorAsync()
         {
@@ -289,6 +380,11 @@ namespace Xora.Vsix
                 await ShowMethodMapAsync(arguments.Substring(4).Trim());
                 report.AppendLine("Map requested for " + arguments.Substring(4).Trim());
             }
+            else if (arguments.StartsWith("structure ", StringComparison.OrdinalIgnoreCase))
+            {
+                await ShowStructureMapAsync(arguments.Substring(10).Trim());
+                report.AppendLine("Structure Map requested for " + arguments.Substring(10).Trim());
+            }
 
             var text = report.ToString();
             XoraLog.Info(text);
@@ -398,10 +494,15 @@ namespace Xora.Vsix
                     PostTheme();
                     break;
                 case "focus":
-                    _ = package.JoinableTaskFactory.RunAsync(() => ShowMethodMapAsync(message.Id));
+                    _ = package.JoinableTaskFactory.RunAsync(() => message.View == BridgeProtocol.StructureView
+                        ? ShowStructureMapAsync(message.Id)
+                        : ShowMethodMapAsync(message.Id));
                     break;
                 case "expand":
                     _ = package.JoinableTaskFactory.RunAsync(() => ExpandAsync(message));
+                    break;
+                case "calls":
+                    _ = package.JoinableTaskFactory.RunAsync(() => LoadStructureCallsAsync(message));
                     break;
                 case "open":
                     _ = package.JoinableTaskFactory.RunAsync(() => OpenAsync(message));
@@ -442,6 +543,30 @@ namespace Xora.Vsix
                 await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
                 Post(new Dictionary<string, object> { ["type"] = "fragment", ["anchor"] = message.Id, ["dir"] = dir, ["nodes"] = new object[0], ["edges"] = new object[0], ["error"] = Describe(ex) });
                 XoraLog.Error("Expand failed for " + message.Id, ex);
+            }
+        }
+
+        private async Task LoadStructureCallsAsync(BridgeMessage message)
+        {
+            try
+            {
+                var current = await GetSessionAsync(package.DisposalToken);
+                var watch = Stopwatch.StartNew();
+                var options = package.Options.ToStructureMapOptions();
+                var node = await Task.Run(() => current.StructureService.ExpandAsync(message.Id, options, package.DisposalToken));
+                Remember(node);
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+                Post(StructurePayload.Calls(message.Instance, node));
+                XoraLog.Info($"Structure calls {message.Id}: {node.Children?.Count ?? 0} of {node.ChildrenTotal} in {watch.ElapsedMilliseconds} ms");
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex) when (!(ex is OutOfMemoryException))
+            {
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+                Post(StructurePayload.Calls(message.Instance, null, Describe(ex)));
+                XoraLog.Error("Structure calls failed for " + message.Id, ex);
             }
         }
 
@@ -567,6 +692,24 @@ namespace Xora.Vsix
             }
         }
 
+        private void Remember(StructureNode node)
+        {
+            if (node == null)
+            {
+                return;
+            }
+
+            if (node.Module != null)
+            {
+                moduleByNode[node.Id] = node.Module;
+            }
+
+            foreach (var child in node.Children ?? Enumerable.Empty<StructureNode>())
+            {
+                Remember(child);
+            }
+        }
+
         private async Task<Session> GetSessionAsync(CancellationToken cancellationToken)
         {
             await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
@@ -604,6 +747,7 @@ namespace Xora.Vsix
                         Status = status,
                         Service = new MethodMapService(xref, catalog, new MetadataMethodProvider(locator)),
                         ElementService = new ElementMapService(xref, catalog),
+                        StructureService = new StructureMapService(xref, catalog, new MetadataSourceProvider(locator)),
                     };
                 }, cancellationToken);
                 return session;
@@ -656,6 +800,8 @@ namespace Xora.Vsix
             public MethodMapService Service { get; set; }
 
             public ElementMapService ElementService { get; set; }
+
+            public StructureMapService StructureService { get; set; }
         }
     }
 }

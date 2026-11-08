@@ -24,6 +24,14 @@
   --override: #8e9bd0;
   --warning: #e5a93d;
   --error: #ef6b6b;
+
+  --card-bg: #23262d;
+  --card-root: #1e2738;
+  --code-bg: rgba(0, 0, 0, 0.16);
+  --code-kw: #7ea6f5;
+  --code-str: #d8a45e;
+  --code-com: #74927a;
+  --code-num: #c592dc;
 }
 
 :root[data-theme="light"] {
@@ -47,6 +55,14 @@
   --override: #5f6fb3;
   --warning: #b7791f;
   --error: #d14343;
+
+  --card-bg: #ffffff;
+  --card-root: #f1f5ff;
+  --code-bg: #f6f7f9;
+  --code-kw: #1d4ed8;
+  --code-str: #a15c00;
+  --code-com: #57775b;
+  --code-num: #8a3fb0;
 }
 
 * { box-sizing: border-box; }
@@ -371,3 +387,69 @@ body.panel-open .legend { right: 328px; }
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }
 }
+
+/* Structure Map: HTML code cards over the canvas. Heights are computed in app.js (cardSize) from these metrics:
+   border 1px, head 34px, code lines 16px + 10px padding + 1px border, foot 22px; widths are set inline. Keep both in sync. */
+.cards { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; pointer-events: none; z-index: 1; }
+body:not(.mode-structure) .cards { display: none; }
+body.mode-structure .legend { display: none; }
+.card {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--card-bg);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.16);
+  transition: opacity 140ms ease, border-color 120ms ease, box-shadow 120ms ease;
+}
+.card.call { border-left: 3px solid var(--callee); }
+.card.root { border-color: var(--accent); background: var(--card-root); }
+.card.hover { border-color: var(--accent); }
+.card.match { box-shadow: 0 0 0 2px var(--accent); }
+.card.selected { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent), 0 6px 18px rgba(0, 0, 0, 0.22); }
+.card.faded { opacity: 0.22; }
+.card.hidden { display: none; }
+.card.open { box-shadow: 0 6px 22px rgba(0, 0, 0, 0.28); }
+.card-head { flex: none; height: 34px; display: flex; align-items: center; gap: 6px; padding: 0 10px 0 8px; font: 12px/16px var(--mono); color: var(--text); white-space: nowrap; overflow: hidden; }
+.card-head .chev { flex: none; width: 10px; font-size: 9px; color: var(--text-faint); text-align: center; }
+.card.open .card-head .chev { color: var(--accent); }
+.acc { flex: none; padding: 0 6px; border-radius: 4px; font: 600 9.5px/15px var(--font); letter-spacing: 0.02em; box-shadow: inset 0 0 0 1px currentColor; }
+.acc-public { color: var(--callee); }
+.acc-protected { color: var(--coc); }
+.acc-private { color: var(--error); }
+.acc-internal { color: var(--handler); }
+.acc-implicit { color: var(--callee); opacity: 0.55; box-shadow: inset 0 0 0 1px currentColor; border: none; }
+.acc-kind { color: var(--accent); }
+.card-head .mod { flex: none; color: var(--code-kw); }
+.card-head .ret { flex: none; color: var(--text-muted); }
+.card-head .sig { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.card-head .name { font-weight: 600; color: var(--text); }
+.card-head .owner-prefix { color: var(--text-faint); }
+.card-head .params { color: var(--text-faint); }
+.card.root .card-head .sig { color: var(--text); font-weight: 600; }
+.card-badges { margin-left: auto; flex: none; display: flex; gap: 4px; padding-left: 8px; }
+.card-badges span { font: 10px/16px var(--font); padding: 0 7px; border-radius: 999px; background: var(--surface-hover); color: var(--text-muted); white-space: nowrap; }
+.card-badges .calls { color: var(--callee); }
+.card-badges .warn { color: var(--warning); }
+.card-badges .custom { color: var(--accent); }
+.panel .path.signature { font-size: 11.5px; line-height: 1.5; color: var(--text); white-space: pre-wrap; }
+.card-code { flex: none; padding: 5px 12px; border-top: 1px solid var(--border); background: var(--code-bg); font: 11.5px/16px var(--mono); color: var(--text); }
+.card-code .ln { height: 16px; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.card-foot { flex: none; height: 22px; padding: 0 12px; border-top: 1px solid var(--border); font-size: 10.5px; line-height: 21px; color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card-foot.warn { color: var(--warning); }
+.cards svg.wires { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; stroke: none; }
+.wire { fill: none; stroke-width: 1.4; stroke-linejoin: round; transition: opacity 140ms ease; }
+.wire.member { stroke: var(--caller); opacity: 0.45; }
+.wire.call { stroke: var(--callee); opacity: 0.75; }
+.wire.active { stroke: var(--accent); opacity: 1; stroke-width: 1.8; }
+.wire.hidden { display: none; }
+.tk-kw { color: var(--code-kw); }
+.tk-str { color: var(--code-str); }
+.tk-com { color: var(--code-com); font-style: italic; }
+.tk-num { color: var(--code-num); }
+.panel .facts { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; font-size: 11.5px; }
+.panel .facts span { color: var(--text-muted); }

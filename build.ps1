@@ -6,6 +6,7 @@
   -VisualStudio selects another one. -Deploy installs the build into THAT version's experimental hive
   (e.g. 18.0_xxxxExp for VS 2026). The VSIX itself targets VS 2022 and later regardless of the toolchain used.
   Developer-shell variables are cleared first so a prompt from one VS version cannot redirect another's MSBuild.
+  Release builds copy the VSIX to %USERPROFILE%\Downloads\Xora.vsix (after the tests pass, with -Test); -NoDownloadsCopy skips it.
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File .\build.ps1 -Configuration Release -Test
   powershell -ExecutionPolicy Bypass -File .\build.ps1 -Configuration Debug -Deploy
@@ -17,7 +18,8 @@ param(
     [ValidateSet('latest', '2026', '2022')]
     [string] $VisualStudio = 'latest',
     [switch] $Test,
-    [switch] $Deploy
+    [switch] $Deploy,
+    [switch] $NoDownloadsCopy
 )
 
 $ErrorActionPreference = 'Stop'
@@ -43,4 +45,14 @@ if (Test-Path $vsix) { Write-Host "VSIX: $vsix" }
 if ($Test) {
     & dotnet test tests\Xora.Tests\Xora.Tests.csproj --no-build -c $Configuration --logger 'console;verbosity=normal'
     if ($LASTEXITCODE -ne 0) { throw "Tests failed ($LASTEXITCODE)." }
+}
+
+# Release builds replace Downloads\Xora.vsix (after the tests passed, when -Test is given), so the latest
+# installable build is always in one place. -NoDownloadsCopy skips this.
+if ($Configuration -eq 'Release' -and -not $NoDownloadsCopy -and (Test-Path $vsix)) {
+    $downloads = Join-Path $env:USERPROFILE 'Downloads'
+    if (Test-Path $downloads) {
+        Copy-Item $vsix (Join-Path $downloads 'Xora.vsix') -Force
+        Write-Host "Copied to $(Join-Path $downloads 'Xora.vsix')"
+    }
 }

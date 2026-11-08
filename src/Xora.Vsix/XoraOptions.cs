@@ -30,9 +30,15 @@ namespace Xora.Vsix
 
         [Category("Method Map")]
         [DisplayName("Hide test models")]
-        [Description("Hide references from packages or models whose name contains “Test”.")]
+        [Description("Hide callers from packages or models whose name contains “Test”. Calls are always shown.")]
         [DefaultValue(true)]
         public bool ExcludeTestModels { get; set; } = true;
+
+        [Category("Structure Map")]
+        [DisplayName("Expanded code lines")]
+        [Description("Most lines shown when a Structure Map card is expanded (20–2000). Longer methods end with “+N more lines”. Default 400.")]
+        [DefaultValue(StructureMapOptions.DefaultMaxCodeLines)]
+        public int StructureMaxCodeLines { get; set; } = StructureMapOptions.DefaultMaxCodeLines;
 
         [Category("Cross-references")]
         [DisplayName("Query timeout (seconds)")]
@@ -61,6 +67,11 @@ namespace Xora.Vsix
             MaxChildrenPerNode = MaxChildrenPerNode,
             MaxNodes = MaxNodes,
             ExcludeTestModels = ExcludeTestModels,
+        }.Normalize();
+
+        public StructureMapOptions ToStructureMapOptions() => new StructureMapOptions
+        {
+            MaxCodeLines = StructureMaxCodeLines,
         }.Normalize();
 
         public EnvironmentOverrides ToOverrides() => new EnvironmentOverrides

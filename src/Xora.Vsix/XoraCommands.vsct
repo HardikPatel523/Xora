@@ -89,6 +89,29 @@
           <LocCanonicalName>.Xora.ShowElementMapFromEditor</LocCanonicalName>
         </Strings>
       </Button>
+      <Button guid="guidXoraCmdSet" id="cmdShowStructureMap" priority="0x0108" type="Button">
+        <Parent guid="guidXoraCmdSet" id="XoraMenuGroup" />
+        <Icon guid="ImageCatalogGuid" id="Structure" />
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <CommandFlag>AllowParams</CommandFlag>
+        <Strings>
+          <ButtonText>Show Structure Map</ButtonText>
+          <CanonicalName>.Xora.ShowStructureMap</CanonicalName>
+          <LocCanonicalName>.Xora.ShowStructureMap</LocCanonicalName>
+        </Strings>
+      </Button>
+      <Button guid="guidXoraCmdSet" id="cmdShowStructureMapContext" priority="0x0108" type="Button">
+        <Parent guid="guidXoraCmdSet" id="XoraContextMenuGroup" />
+        <Icon guid="ImageCatalogGuid" id="Structure" />
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <CommandFlag>DefaultInvisible</CommandFlag>
+        <CommandFlag>DynamicVisibility</CommandFlag>
+        <Strings>
+          <ButtonText>Show Structure Map</ButtonText>
+          <CanonicalName>.Xora.ShowStructureMapFromEditor</CanonicalName>
+          <LocCanonicalName>.Xora.ShowStructureMapFromEditor</LocCanonicalName>
+        </Strings>
+      </Button>
       <Button guid="guidXoraCmdSet" id="cmdFindMethod" priority="0x0110" type="Button">
         <Parent guid="guidXoraCmdSet" id="XoraMenuGroup" />
         <Icon guid="ImageCatalogGuid" id="Search" />
@@ -117,6 +140,7 @@
     <VisibilityItem guid="guidXoraCmdSet" id="XoraContextMenu" context="guidXppEditorUIContext" />
     <VisibilityItem guid="guidXoraCmdSet" id="cmdShowMethodMapContext" context="guidXppEditorUIContext" />
     <VisibilityItem guid="guidXoraCmdSet" id="cmdShowElementMapContext" context="guidXppEditorUIContext" />
+    <VisibilityItem guid="guidXoraCmdSet" id="cmdShowStructureMapContext" context="guidXppEditorUIContext" />
   </VisibilityConstraints>
 
   <Symbols>
@@ -140,6 +164,8 @@
       <IDSymbol name="cmdShowMethodMapContext" value="0x0103" />
       <IDSymbol name="cmdShowElementMap" value="0x0104" />
       <IDSymbol name="cmdShowElementMapContext" value="0x0105" />
+      <IDSymbol name="cmdShowStructureMap" value="0x0106" />
+      <IDSymbol name="cmdShowStructureMapContext" value="0x0107" />
     </GuidSymbol>
   </Symbols>
 </CommandTable>

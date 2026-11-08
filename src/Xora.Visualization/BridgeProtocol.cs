@@ -30,23 +30,33 @@ namespace Xora.Visualization
         public int RequestId { get; set; }
 
         public string Text { get; set; }
+
+        /// <summary>For <c>focus</c>: <c>structure</c> opens the Structure Map; null opens the Method or Element Map.</summary>
+        public string View { get; set; }
+
+        /// <summary>For <c>calls</c>: the page's card instance the calls are loaded for (echoed back).</summary>
+        public int Instance { get; set; }
     }
 
     /// <summary>
     /// Message contract between the WebView2 page and Visual Studio. Everything arriving from the page is treated as
     /// untrusted: unknown types, malformed ids and out-of-range values are rejected.
     /// <list type="bullet">
-    /// <item>page → VS: ready, expand{id,dir,offset}, open{id,module?,line?,callTarget?}, focus{id}, search{query,requestId}, findMethod, log{text}</item>
-    /// <item>VS → page: theme, graph, fragment, searchResult, status, showFinder</item>
+    /// <item>page → VS: ready, expand{id,dir,offset}, open{id,module?,line?,callTarget?}, focus{id,view?}, calls{id,instance},
+    /// search{query,requestId}, findMethod, log{text}</item>
+    /// <item>VS → page: theme, graph, fragment, structure, structureCalls, searchResult, status, showFinder</item>
     /// </list>
     /// </summary>
     public static class BridgeProtocol
     {
         public const int MaxMessageLength = 8 * 1024;
 
+        /// <summary>The only <c>view</c> value accepted on <c>focus</c>.</summary>
+        public const string StructureView = "structure";
+
         private static readonly HashSet<string> Types = new HashSet<string>(StringComparer.Ordinal)
         {
-            "ready", "expand", "open", "focus", "search", "findMethod", "log",
+            "ready", "expand", "open", "focus", "calls", "search", "findMethod", "log",
         };
 
         public static bool TryParse(string json, out BridgeMessage message, out string error)
@@ -105,6 +115,39 @@ namespace Xora.Visualization
                         return false;
                     }
 
+                    if (data.TryGetValue("view", out var view) && view != null)
+                    {
+                        if (!(view is string v) || v != StructureView)
+                        {
+                            error = "invalid view";
+                            return false;
+                        }
+
+                        message.View = StructureView;
+                    }
+
+                    break;
+
+                case "calls":
+                    if (!ReadId(data, message, ref error))
+                    {
+                        return false;
+                    }
+
+                    if (!ElementPath.TryParse(message.Id, out var method) || !method.IsMethod)
+                    {
+                        error = "invalid id";
+                        return false;
+                    }
+
+                    var instance = ReadInt(data, "instance", 1, int.MaxValue);
+                    if (instance == null)
+                    {
+                        error = "invalid instance";
+                        return false;
+                    }
+
+                    message.Instance = instance.Value;
                     break;
 
                 case "search":

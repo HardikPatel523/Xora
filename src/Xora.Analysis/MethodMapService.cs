@@ -84,7 +84,7 @@ namespace Xora.Analysis
             await AddStaleNoticeAsync(builder.Graph, focus, focusName.Module, cancellationToken).ConfigureAwait(false);
             if (options.ExcludeTestModels && modules.Excluded.Count > 0)
             {
-                builder.Graph.Notices.Add(new Notice(NoticeLevel.Info, "References from test models are hidden (Tools › Options › Xora)."));
+                builder.Graph.Notices.Add(new Notice(NoticeLevel.Info, "Callers in test models are hidden (Tools › Options › Xora)."));
             }
 
             if (builder.LimitReached)
@@ -139,7 +139,6 @@ namespace Xora.Analysis
             var overrides = await xref.GetLinksAsync(new LinkQuery
             {
                 AnchorIds = new[] { focusName.Id }, Direction = Direction.Downstream, Kind = ReferenceKind.MethodOverride, Limit = limit,
-                ExcludedModuleIds = modules.Excluded,
             }, cancellationToken).ConfigureAwait(false);
 
             foreach (var link in overrides)
@@ -396,7 +395,9 @@ namespace Xora.Analysis
             Offset = offset,
             Limit = limit,
             PreferredModuleIds = modules.Preferred,
-            ExcludedModuleIds = modules.Excluded,
+            // Test models are hidden among callers only. Production code cannot call into test models, so filtering
+            // calls would only hide test code's own calls (e.g. a test class calling its helper methods).
+            ExcludedModuleIds = direction == Direction.Upstream ? modules.Excluded : new short[0],
             MethodsOnly = direction == Direction.Downstream,
         };
 
@@ -499,32 +500,5 @@ namespace Xora.Analysis
         }
 
         private static string ShortName(string path) => path?.Substring(path.LastIndexOf('/') + 1);
-
-        private sealed class ModuleContext
-        {
-            private readonly Dictionary<short, string> names;
-
-            public ModuleContext(IEnumerable<XRefModule> modules, IModuleClassifier classifier)
-            {
-                names = modules.ToDictionary(m => m.Id, m => m.Name);
-                Preferred = names.Where(p => classifier.IsCustom(p.Value)).Select(p => p.Key).ToList();
-                Excluded = names.Where(p => classifier.IsTest(p.Value)).Select(p => p.Key).ToList();
-            }
-
-            private ModuleContext(Dictionary<short, string> names, IReadOnlyCollection<short> preferred)
-            {
-                this.names = names;
-                Preferred = preferred;
-                Excluded = new short[0];
-            }
-
-            public IReadOnlyCollection<short> Preferred { get; }
-
-            public IReadOnlyCollection<short> Excluded { get; }
-
-            public string Name(short id) => names.TryGetValue(id, out var name) ? name : null;
-
-            public ModuleContext WithoutExclusions() => new ModuleContext(names, Preferred);
-        }
     }
 }

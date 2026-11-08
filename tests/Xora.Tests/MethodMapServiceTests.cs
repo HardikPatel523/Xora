@@ -154,6 +154,22 @@ namespace Xora.Tests
         }
 
         [TestMethod]
+        public async Task Build_ShowsCallsIntoTestModels_FromTestCode()
+        {
+            const string Test = "/Classes/MyTest/Methods/testIt";
+            var xref = new FakeXRefSource();
+            xref.Name(Test, "ContosoTests");
+            xref.Name("/Classes/MyTest/Methods/helper", "ContosoTests");
+            xref.Ref(Test, "/Classes/MyTest/Methods/helper", sourceModule: "ContosoTests");
+
+            var graph = await Service(xref).BuildAsync(Test, new MethodMapOptions { Depth = 1 }, CancellationToken.None);
+
+            Assert.IsTrue(graph.Nodes.Any(n => n.Relation == Relation.Callee && n.Id == "/Classes/MyTest/Methods/helper"),
+                "test-model filtering applies to callers only");
+            Assert.AreEqual(1, graph.Counters["calls"]);
+        }
+
+        [TestMethod]
         public async Task Build_LoadsSecondLevelAndRespectsNodeLimit()
         {
             var xref = new FakeXRefSource();

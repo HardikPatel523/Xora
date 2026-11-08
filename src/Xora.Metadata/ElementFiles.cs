@@ -88,6 +88,75 @@ namespace Xora.Metadata
                 .ToList();
         }
 
+        /// <summary>
+        /// Declaration and method source of an element file. Besides root methods (<c>SourceCode/Methods</c>) it reads
+        /// form data source, data source field and control methods, with the cross-reference paths
+        /// (<c>/Forms/F/DataSources/DS/Methods/m</c>, <c>/Forms/F/DataSources/DS/DataFields/F/Methods/m</c>,
+        /// <c>/Forms/F/Controls/C/Methods/m</c>).
+        /// </summary>
+        /// <param name="xmlFile">The element XML file.</param>
+        /// <param name="elementPath">Root path of the element, e.g. <c>/Classes/SalesFormLetter</c>.</param>
+        public static ElementSource ReadElementSource(string xmlFile, string elementPath)
+        {
+            var code = Child(XDocument.Load(xmlFile).Root, "SourceCode");
+            var methods = new List<MethodSource>();
+            var declaration = Child(code, "Declaration")?.Value;
+            foreach (var method in Children(Child(code, "Methods"), "Method"))
+            {
+                var name = Child(method, "Name")?.Value?.Trim();
+                var source = Child(method, "Source")?.Value;
+                if (string.Equals(name, "classDeclaration", StringComparison.OrdinalIgnoreCase))
+                {
+                    declaration = declaration ?? source; // forms keep their declaration as a method
+                    continue;
+                }
+
+                AddMethod(methods, elementPath, name, source);
+            }
+
+            foreach (var dataSource in Children(Child(code, "DataSources"), "DataSource"))
+            {
+                var owner = elementPath + "/DataSources/" + Child(dataSource, "Name")?.Value?.Trim();
+                AddMethods(methods, owner, Child(dataSource, "Methods"));
+                foreach (var field in Children(Child(dataSource, "Fields"), "Field"))
+                {
+                    var fieldName = (Child(field, "DataField") ?? Child(field, "Name"))?.Value?.Trim();
+                    // Verified in DYNAMICSXREFDB: /Forms/CustTable/DataSources/CustTable/DataFields/BankAccount/Methods/modified
+                    AddMethods(methods, owner + "/DataFields/" + fieldName, Child(field, "Methods"));
+                }
+            }
+
+            foreach (var control in Children(Child(code, "DataControls"), "Control"))
+            {
+                AddMethods(methods, elementPath + "/Controls/" + Child(control, "Name")?.Value?.Trim(), Child(control, "Methods"));
+            }
+
+            return new ElementSource { Declaration = declaration, Methods = methods, File = xmlFile };
+        }
+
+        private static void AddMethods(List<MethodSource> methods, string owner, XElement container)
+        {
+            foreach (var method in Children(container, "Method"))
+            {
+                AddMethod(methods, owner, Child(method, "Name")?.Value?.Trim(), Child(method, "Source")?.Value);
+            }
+        }
+
+        private static void AddMethod(List<MethodSource> methods, string owner, string name, string source)
+        {
+            var path = owner + "/Methods/" + name;
+            if (!string.IsNullOrEmpty(name) && ElementPath.IsValid(path))
+            {
+                methods.Add(new MethodSource { Path = path, Name = name, Source = source ?? string.Empty });
+            }
+        }
+
+        private static XElement Child(XElement parent, string name) =>
+            parent?.Elements().FirstOrDefault(e => e.Name.LocalName == name);
+
+        private static IEnumerable<XElement> Children(XElement parent, string name) =>
+            parent == null ? Enumerable.Empty<XElement>() : parent.Elements().Where(e => e.Name.LocalName == name);
+
         /// <summary>Root-level method names of a class/table XML file (<c>SourceCode/Methods/Method/Name</c>).</summary>
         public static IReadOnlyList<string> GetMethodNames(string xmlFile)
         {

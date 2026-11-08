@@ -24,6 +24,11 @@ namespace Xora.Vsix
                     ? package.Controller.ShowElementFromEditorAsync()
                     : package.Controller.ShowMethodMapAsync(args.Trim())));
             commands.AddCommand(Create(package, XoraIds.ShowElementMapFromEditor, _ => package.Controller.ShowElementFromEditorAsync()));
+            commands.AddCommand(Create(package, XoraIds.ShowStructureMap, args =>
+                string.IsNullOrWhiteSpace(args)
+                    ? package.Controller.ShowStructureFromEditorAsync()
+                    : package.Controller.ShowStructureMapAsync(args.Trim())));
+            commands.AddCommand(Create(package, XoraIds.ShowStructureMapFromEditor, _ => package.Controller.ShowStructureFromEditorAsync()));
             commands.AddCommand(Create(package, XoraIds.FindMethod, _ => package.Controller.ShowFinderAsync()));
             commands.AddCommand(Create(package, XoraIds.Diagnostics, async args =>
             {

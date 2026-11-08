@@ -5,6 +5,7 @@
 **Status: 0.1.0-preview prototype.**
 - **Method Map:** methods of classes, tables, forms (incl. control and data source methods), views, maps and data entities.
 - **Element Map:** the Class Map generalised to tables, forms, data entities, views, queries, maps, EDTs, enums, extensions, menu items and security objects.
+- **Structure Map:** every method of a class, table or form A–Z, one line each with its signature (access, modifiers, return type, name, parameters). Click a card to open its full code in place; use `›` to see the methods it calls, in source order, and keep expanding to follow the flow. Everything starts collapsed.
 - **Impact Analysis:** planned.
 
 ## Build
@@ -24,7 +25,7 @@ The VSIX supports **Visual Studio 2022, Visual Studio 2026 and later**. Developm
 | `Xora.Environment` | Discovers the D365 dev configuration (legacy `DynamicsDevConfig.xml`; UDE `XPPConfig` JSON, which is not yet validated) |
 | `Xora.XRef` | Read-only DYNAMICSXREFDB access (`XRefSql` holds every statement) |
 | `Xora.Metadata` | Model catalog (custom vs Microsoft, test models), element files, X++ source scanner |
-| `Xora.Analysis` | `MethodMapService`: callers, calls, CoC, handlers, overrides, paging, limits. `ElementMapService`: element-level dependents and dependencies, grouped by category |
+| `Xora.Analysis` | `MethodMapService`: callers, calls, CoC, handlers, overrides, paging, limits. `ElementMapService`: element-level dependents and dependencies, grouped by category. `StructureMapService`: methods with code previews, expandable into their calls |
 | `Xora.Navigation` | Editor context and navigation; `D365ToolsAdapter` is the only (reflection-based) touch point with the D365 tools |
 | `Xora.Visualization` | WebView2 host, validated message bridge, bundled graph app (`web/`) |
 | `Xora.Vsix` | Package, commands, tool window, options, controller |

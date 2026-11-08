@@ -24,8 +24,10 @@ namespace Xora.Vsix
         public const int ShowMethodMapFromEditor = 0x0103;
         public const int ShowElementMap = 0x0104;
         public const int ShowElementMapFromEditor = 0x0105;
+        public const int ShowStructureMap = 0x0106;
+        public const int ShowStructureMapFromEditor = 0x0107;
 
-        public const string Version = "0.1.0-preview";
+        public const string Version = "0.3.1-preview";
     }
 
     [PackageRegistration(UseManagedResourcesOnly = true, AllowsBackgroundLoading = true)]
