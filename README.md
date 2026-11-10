@@ -2,7 +2,7 @@
 
 *Visual Intelligence for X++ Developers.* A Visual Studio extension for Dynamics 365 Finance & Operations / SCM developers.
 
-**Status: 0.6.0-preview prototype.** One entry point, **Xora › Show in Xora** (X++ editor right-click or Extensions menu), and three tabs:
+**Status: 0.6.1-preview prototype.** One entry point, **Xora › Show in Xora** (X++ editor right-click or Extensions menu), and three tabs:
 - **Dependencies:** who uses it and what it uses.
   - **For a method:** callers, calls, Chain of Command wrappers, event handlers and overrides.
   - **For an element** (class, table, form, data entity, view, query, map, EDT, enum, extension, menu item, security object): its dependents and dependencies, grouped by category.

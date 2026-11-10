@@ -264,6 +264,8 @@
         style: {
           'line-color': tint(c.callee, 0.65), 'target-arrow-color': tint(c.callee, 0.85), width: 1.6, 'arrow-scale': 0.75,
           label: 'data(label)', 'font-size': 10.5, color: c.text, 'text-rotation': 'none', 'text-wrap': 'wrap', 'text-max-width': 150,
+          // The label ("uses ×29") is clickable too, not only the thin line: it opens the line's references in the panel.
+          'text-events': 'yes',
         },
       },
       { selector: 'edge.rel.coc', style: { 'line-color': tint(c.coc, 0.8), 'target-arrow-color': c.coc, 'line-style': 'solid' } },
@@ -271,6 +273,7 @@
       { selector: 'edge.rel.override', style: { 'line-color': tint(c.override, 0.8), 'target-arrow-color': c.override } },
       { selector: 'edge.rel.via', style: { width: 1.2, opacity: 0.75, 'line-style': 'dashed', 'line-dash-pattern': [5, 4] } },
       { selector: 'edge.rel:selected', style: { width: 2.6, 'line-color': c.accent, 'target-arrow-color': c.accent, opacity: 1 } },
+      { selector: 'edge.rel.hover', style: { width: 2.4, color: c.accent, opacity: 1 } },
       { selector: '.faded', style: { opacity: 0.16 } },
       { selector: 'edge.faded', style: { opacity: 0.08 } },
     ];
@@ -2109,8 +2112,18 @@
   cy.on('dbltap', 'edge', (e) => openEdge(e.target));
   cy.on('mouseover', 'node', (e) => { e.target.addClass('hover'); $('cy').style.cursor = 'pointer'; });
   cy.on('mouseout', 'node', (e) => { e.target.removeClass('hover'); $('cy').style.cursor = ''; });
-  cy.on('mouseover', 'edge', (e) => e.target.addClass('labeled'));
-  cy.on('mouseout', 'edge', (e) => { if (!e.target.connectedNodes(':selected').length) e.target.removeClass('labeled'); });
+  cy.on('mouseover', 'edge', (e) => {
+    e.target.addClass('labeled');
+    if (e.target.hasClass('rel')) {
+      e.target.addClass('hover');
+      $('cy').style.cursor = 'pointer';
+    }
+  });
+  cy.on('mouseout', 'edge', (e) => {
+    e.target.removeClass('hover');
+    $('cy').style.cursor = '';
+    if (!e.target.connectedNodes(':selected').length) e.target.removeClass('labeled');
+  });
   cy.on('tap', (e) => { if (e.target === cy) cy.$(':selected').unselect(); });
   cy.on('free', 'node', () => {
     const pos = {};
@@ -2651,6 +2664,13 @@
       case 'state': report('state'); break;
       case 'toggle': toggleCategory(id); report('toggle ' + id + ' collapsed=' + (state.meta.get(id) || {}).collapsed); break;
       case 'structure': toggleStructure(); report('structure toggle from ' + state.mode); break;
+      case 'edgepos': {
+        // Reports where the label of the line from id to arg is drawn (rendered coordinates), for click tests.
+        const edge = cy.edges().filter((e) => e.source().id() === id && e.target().id() === msg.arg)[0];
+        const p = edge && edge.renderedMidpoint();
+        report(p ? `edgepos ${Math.round(p.x)},${Math.round(p.y)}` : 'no line from ' + id + ' to ' + msg.arg);
+        break;
+      }
       case 'reldetail': {
         // Relations: opens the references of the line from id to arg (as a click on it would).
         const edge = cy.edges().filter((e) => e.source().id() === id && e.target().id() === msg.arg)[0];

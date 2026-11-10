@@ -23,7 +23,7 @@ namespace Xora.Vsix
         public const int Diagnostics = 0x0102;
         public const int ShowFromEditor = 0x0103;
 
-        public const string Version = "0.6.0-preview";
+        public const string Version = "0.6.1-preview";
     }
 
     [PackageRegistration(UseManagedResourcesOnly = true, AllowsBackgroundLoading = true)]
