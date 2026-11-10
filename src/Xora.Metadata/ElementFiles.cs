@@ -98,7 +98,15 @@ namespace Xora.Metadata
         /// <param name="elementPath">Root path of the element, e.g. <c>/Classes/SalesFormLetter</c>.</param>
         public static ElementSource ReadElementSource(string xmlFile, string elementPath)
         {
-            var code = Child(XDocument.Load(xmlFile).Root, "SourceCode");
+            var source = ReadElementSource(XDocument.Load(xmlFile).Root, elementPath);
+            source.File = xmlFile;
+            return source;
+        }
+
+        /// <summary>Same as <see cref="ReadElementSource(string, string)"/> for an already parsed element (e.g. a historical version).</summary>
+        public static ElementSource ReadElementSource(XElement root, string elementPath)
+        {
+            var code = Child(root, "SourceCode");
             var methods = new List<MethodSource>();
             var declaration = Child(code, "Declaration")?.Value;
             foreach (var method in Children(Child(code, "Methods"), "Method"))
@@ -131,7 +139,7 @@ namespace Xora.Metadata
                 AddMethods(methods, elementPath + "/Controls/" + Child(control, "Name")?.Value?.Trim(), Child(control, "Methods"));
             }
 
-            return new ElementSource { Declaration = declaration, Methods = methods, File = xmlFile };
+            return new ElementSource { Declaration = declaration, Methods = methods };
         }
 
         private static void AddMethods(List<MethodSource> methods, string owner, XElement container)

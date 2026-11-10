@@ -47,6 +47,9 @@
     elapsed: 0,
     panelOpen: true,
     searchRequest: 0,
+    hist: null,
+    diffView: (() => { try { return localStorage.getItem('xora.diffView') === 'whole' ? 'whole' : 'changes'; } catch (e) { return 'changes'; } })(),
+    diffLayout: (() => { try { return localStorage.getItem('xora.diffLayout') === 'inline' ? 'inline' : 'split'; } catch (e) { return 'split'; } })(),
     relations: [],
     relSearchRequest: -1,
     relSuggest: [],
@@ -666,6 +669,9 @@
       case 'showFinder': openFinder(msg.text); break;
       case 'searchResult': if (msg.requestId === state.relSearchRequest) applyRelSearch(msg); else renderResults(msg); break;
       case 'relationDetail': applyRelationDetail(msg); break;
+      case 'history': loadHistory(msg); break;
+      case 'historyDiff': renderHistoryDiff(msg); break;
+      case 'commitDetail': renderCommitDetail(msg); break;
       case 'test': runTest(msg); break;
       default: break;
     }
@@ -714,6 +720,8 @@
     state.mode = mode;
     document.body.classList.toggle('mode-structure', mode === 'structure');
     document.body.classList.toggle('mode-relations', mode === 'relations');
+    document.body.classList.toggle('mode-history', mode === 'history');
+    $('tab-hist').classList.toggle('active', mode === 'history');
     $('tab-deps').classList.toggle('active', mode === 'method' || mode === 'element');
     $('tab-flow').classList.toggle('active', mode === 'structure');
     $('tab-rel').classList.toggle('active', mode === 'relations');
@@ -792,6 +800,316 @@
     renderStatus();
   }
 
+  // ---------- history ----------
+  // Commits (local Git) that changed the element, filtered by part (method, field, field group, control, …); the
+  // selected commit shows that part before/after side by side. Every commit lists its changed parts, so filtering by
+  // part needs no round-trip; only diffs and commit details are requested.
+  const HIST_SOURCE = 'Source'; // pseudo part: the element's whole X++ code
+  const HIST_CATEGORY = {
+    Declaration: 'Declaration', Methods: 'Methods', Properties: 'Properties', Fields: 'Fields', FieldGroups: 'Field groups',
+    Indexes: 'Indexes', Relations: 'Relations', DeleteActions: 'Delete actions', Mappings: 'Mappings', DataSources: 'Data sources',
+    Controls: 'Controls', Design: 'Design',
+  };
+
+  /** Opens History for what is being looked at: a method preselects that method, otherwise the whole element. */
+  function enterHistory() {
+    if (state.mode === 'history') return;
+    let id = null;
+    if (state.mode === 'structure') {
+      const m = state.meta.get(selectedId()) || state.meta.get(state.focus);
+      id = m && m.path;
+    } else if (state.mode === 'relations') {
+      id = selectedId() || state.relations[0];
+    } else {
+      const m = state.meta.get(selectedId());
+      id = (m && (m.kind === 'method' || m.kind === 'element') ? m.id : null) || state.focus;
+    }
+
+    if (!id) {
+      openFinder('Search for a class, table or form to see its history.');
+      return;
+    }
+
+    const element = elementOf(id) || id;
+    send({ type: 'history', id: element, part: id !== element ? id : undefined });
+  }
+
+  function loadHistory(msg) {
+    closeFinder();
+    $('progress').hidden = true;
+    $('state-empty').hidden = true;
+    $('state-error').hidden = true;
+    state.hist = {
+      element: msg.element, title: msg.title, kind: msg.kind, file: msg.file, versioned: !!msg.versioned,
+      parts: msg.parts || [], commits: msg.commits || [], part: msg.part || null, hash: null, filter: '',
+      byKey: new Map((msg.parts || []).map((p) => [p.key, p])),
+    };
+    if (state.hist.part && !state.hist.byKey.has(state.hist.part)) state.hist.part = null;
+    $('hist-filter').value = '';
+    setMode('history');
+    $('btn-back').disabled = !state.focusPath && state.history.length === 0;
+    $('crumb-title').textContent = `${msg.title} · ${(msg.kind || '').toLowerCase()} history`;
+    renderNotices(msg.notices);
+    $('statusline').textContent = msg.versioned
+      ? [`${state.hist.commits.length} commits${msg.truncated ? ' (latest)' : ''}`, `${state.hist.parts.length} parts`, msg.file, msg.elapsedMs ? `${msg.elapsedMs} ms` : '', 'local Git (read-only)'].filter(Boolean).join('  ·  ')
+      : 'No local Git history';
+    renderHistParts();
+    renderHistCommits();
+    const first = histCommits()[0];
+    if (first) selectHistCommit(first.hash);
+    else {
+      $('hist-commit').innerHTML = '';
+      $('hist-body').innerHTML = `<div class="empty">${esc(msg.versioned ? 'No commits changed this part.' : ((msg.notices || [])[0] || {}).text || 'No history.')}</div>`;
+    }
+  }
+
+  const histCommits = () => {
+    const h = state.hist;
+    return !h ? [] : h.part ? h.commits.filter((c) => c.changes.some((x) => x.key === h.part)) : h.commits;
+  };
+
+  function renderHistParts() {
+    const h = state.hist;
+    const q = h.filter.toLowerCase();
+    const groups = new Map();
+    for (const p of h.parts) {
+      if (q && !p.name.toLowerCase().includes(q)) continue;
+      if (!groups.has(p.category)) groups.set(p.category, []);
+      groups.get(p.category).push(p);
+    }
+
+    let html = `<li class="part all${h.part ? '' : ' active'}" data-key=""><span class="nm">Whole element</span><span class="ct">${h.commits.length}</span></li>`;
+    for (const [category, parts] of groups) {
+      html += `<li class="cat">${esc(HIST_CATEGORY[category] || category)} · ${parts.length}</li>`;
+      html += parts.map((p) => `<li class="part${p.key === h.part ? ' active' : ''}${p.exists ? '' : ' gone'}${p.changes > 1 ? ' hot' : ''}" data-key="${esc(p.key)}" title="${esc(p.key)}${p.exists ? '' : ' (removed)'}">
+        <span class="nm">${esc(p.name)}</span><span class="ct">${p.changes || ''}</span></li>`).join('');
+    }
+
+    $('hist-parts').innerHTML = html;
+  }
+
+  function renderHistCommits() {
+    const h = state.hist;
+    const list = histCommits();
+    const part = h.part && h.byKey.get(h.part);
+    $('hist-commits-head').innerHTML = part
+      ? `<span class="hist-title">${list.length} commit${list.length === 1 ? '' : 's'} changed</span><b>${esc(part.name)}</b>`
+      : `<span class="hist-title">${list.length} commit${list.length === 1 ? '' : 's'}</span><b>${esc(h.title)}</b>`;
+    $('hist-commits').innerHTML = list.map((c) => {
+      const change = h.part && c.changes.find((x) => x.key === h.part);
+      const badge = change ? `<span class="kind ${change.kind}">${change.kind}</span>`
+        : `<span class="kind parts">${c.changes.length} part${c.changes.length === 1 ? '' : 's'}</span>`;
+      return `<li class="commit${c.hash === h.hash ? ' active' : ''}${c.hash === 'WORKING' ? ' working' : ''}" data-hash="${esc(c.hash)}">
+        <span class="sub" title="${esc(c.subject)}">${esc(c.subject)}</span>
+        <span class="who">${esc(c.author)} · ${esc(c.date)}</span>${badge}</li>`;
+    }).join('') || '<li class="cat">No commits</li>';
+  }
+
+  function selectHistPart(key) {
+    const h = state.hist;
+    h.part = key || null;
+    renderHistParts();
+    renderHistCommits();
+    const list = histCommits();
+    const keep = list.find((c) => c.hash === h.hash);
+    if (keep || list[0]) selectHistCommit((keep || list[0]).hash);
+    else {
+      $('hist-commit').innerHTML = '';
+      $('hist-body').innerHTML = '<div class="empty">No loaded commit changed this part.</div>';
+    }
+  }
+
+  function selectHistCommit(hash) {
+    const h = state.hist;
+    const commit = h.commits.find((c) => c.hash === hash);
+    if (!commit) return;
+    h.hash = hash;
+    for (const li of $('hist-commits').children) li.classList.toggle('active', li.dataset.hash === hash);
+    const active = $('hist-commits').querySelector('li.active');
+    if (active) active.scrollIntoView({ block: 'nearest' });
+    const working = hash === 'WORKING';
+    $('hist-commit').innerHTML = `
+      <div class="line1"><span class="subject">${esc(commit.subject)}</span></div>
+      <div class="meta">${esc(commit.author)}${commit.email ? ` &lt;${esc(commit.email)}&gt;` : ''} · ${esc(commit.date)}${working ? '' : ` · <span class="hash">${esc(hash.slice(0, 10))}</span>`}</div>
+      ${working ? '' : `<div class="actions">
+        <button data-hist="copy" title="Copy the full commit hash">Copy hash</button>
+        <button data-hist="details" title="Commit message and all files changed in this commit">Commit details</button>
+        <button data-hist="open" title="Open this commit in Azure DevOps (in your browser)">Open in Azure DevOps</button>
+      </div>`}`;
+    $('hist-body').innerHTML = '<div id="hist-detail"></div><div id="hist-content"></div>';
+    h.diff = null;
+    if (h.part) {
+      $('hist-content').innerHTML = '<div id="hist-diff"><div class="empty">Loading the change…</div></div>';
+      send({ type: 'historyDiff', id: h.element, part: h.part, hash });
+    } else {
+      // Whole element: the parts this commit changed, then the element's whole X++ code with the commit's changes.
+      const hasCode = h.parts.some((p) => p.code);
+      const changed = commit.changes.map((x) => ({ x, p: h.byKey.get(x.key) })).filter((v) => v.p);
+      $('hist-content').innerHTML = `<h4>Changed in this commit · click to see the change</h4>
+        <ul class="changed">${changed.map(({ x, p }) => `<li data-key="${esc(p.key)}"><span class="kind ${x.kind}">${x.kind}</span>${esc(p.name)} <span class="c">${esc(HIST_CATEGORY[p.category] || p.category)}</span></li>`).join('') || '<li class="c">No tracked part changed (formatting or metadata outside the parts).</li>'}</ul>
+        ${hasCode ? '<div id="hist-diff"><div class="empty">Loading the X++ code…</div></div>' : ''}`;
+      if (hasCode) send({ type: 'historyDiff', id: h.element, part: HIST_SOURCE, hash });
+      if (!working) requestCommitDetail();
+    }
+  }
+
+  function requestCommitDetail() {
+    const h = state.hist;
+    if (!h || !h.hash || h.hash === 'WORKING') return;
+    $('hist-detail').innerHTML = '<div class="empty">Loading the commit…</div>';
+    send({ type: 'commitDetail', id: h.element, hash: h.hash });
+  }
+
+  function renderHistoryDiff(msg) {
+    const h = state.hist;
+    if (!h || msg.part !== (h.part || HIST_SOURCE) || msg.hash !== h.hash || !$('hist-diff')) return;
+    if (msg.error) {
+      $('hist-diff').innerHTML = `<div class="empty">${esc(msg.error)}</div>`;
+      return;
+    }
+
+    h.diff = msg;
+    h.change = -1;
+    renderDiff();
+  }
+
+  /** Folds runs of unchanged lines, keeping `context` lines around each change. */
+  function foldRows(rows, context) {
+    const keep = rows.map(() => false);
+    rows.forEach((r, i) => {
+      if (r.t === 'eq') return;
+      for (let k = Math.max(0, i - context); k <= Math.min(rows.length - 1, i + context); k++) keep[k] = true;
+    });
+    const out = [];
+    for (let i = 0; i < rows.length;) {
+      if (keep[i]) { out.push(rows[i++]); continue; }
+      let j = i;
+      while (j < rows.length && !keep[j]) j++;
+      out.push({ t: 'skip', n: j - i });
+      i = j;
+    }
+
+    return out;
+  }
+
+  /** Draws the stored diff with the chosen view (changes only / whole code) and layout (side by side / inline). */
+  function renderDiff() {
+    const h = state.hist;
+    const msg = h && h.diff;
+    if (!msg || !$('hist-diff')) return;
+    const whole = state.diffView === 'whole';
+    const inline = state.diffLayout === 'inline';
+    const all = msg.rows || [];
+    const rows = whole ? all : foldRows(all, 3);
+    const added = all.filter((r) => r.t === 'add' || r.t === 'mod').length;
+    const removed = all.filter((r) => r.t === 'del' || r.t === 'mod').length;
+    const fmt = (text) => (text == null ? '' : msg.code ? (highlightXpp(text) || ' ') : esc(text));
+    // A change block starts where a changed row follows an unchanged one; it is an anchor for next/previous change.
+    let block = 0;
+    const startsBlock = (r, i) => r.t !== 'eq' && r.t !== 'skip' && (i === 0 || rows[i - 1].t === 'eq' || rows[i - 1].t === 'skip');
+    const line = (cls, ln, rn, sign, text, mark) => `<tr class="${cls}"${mark}><td class="no">${ln || ''}</td><td class="no">${rn || ''}</td><td class="sign">${sign}</td><td class="code">${fmt(text)}</td></tr>`;
+    const body = rows.map((r, i) => {
+      if (r.t === 'skip') return `<tr class="skip"><td colspan="${inline ? 4 : 5}">⋯ ${r.n} unchanged line${r.n === 1 ? '' : 's'}</td></tr>`;
+      const mark = startsBlock(r, i) ? ` data-change="${block++}"` : '';
+      if (!inline) {
+        return `<tr class="${r.t}"${mark}><td class="no">${r.ln || ''}</td><td class="code l">${fmt(r.l)}</td><td class="sep"></td><td class="no">${r.rn || ''}</td><td class="code r">${fmt(r.r)}</td></tr>`;
+      }
+
+      if (r.t === 'eq') return line('eq', r.ln, r.rn, '', r.r, '');
+      if (r.t === 'del') return line('del', r.ln, '', '−', r.l, mark);
+      if (r.t === 'add') return line('add', '', r.rn, '+', r.r, mark);
+      return line('del', r.ln, '', '−', r.l, mark) + line('add', '', r.rn, '+', r.r, '');
+    }).join('');
+    const changes = block;
+    const unchanged = msg.part === HIST_SOURCE
+      ? 'The X++ code did not change in this commit (the change is in properties, fields or other parts).'
+      : 'This part did not change in this commit.';
+    const note = { unchanged, absent: 'This part does not exist at this commit.', present: 'Oldest loaded commit: earlier history is not loaded, so this shows the part as it was then.' }[msg.kind];
+    const seg = (option, value, label, title) => `<button data-opt="${option}" data-value="${value}" class="${state[option] === value ? 'on' : ''}" title="${title}">${label}</button>`;
+    const cols = inline ? '<col class="no"><col class="no"><col class="sign"><col>' : '<col class="no"><col><col style="width:1px"><col class="no"><col>';
+    const showTable = rows.length && !(msg.kind === 'unchanged' && !whole);
+    $('hist-diff').innerHTML = `
+      <div class="diff-head">
+        <span class="kind ${esc(msg.kind)}">${esc(msg.kind)}</span><b>${esc(msg.name || '')}</b>
+        <span class="stat"><i class="plus">+${added}</i> <i class="minus">−${removed}</i></span>
+        <span class="grow"></span>
+        <span class="seg">${seg('diffView', 'changes', 'Changes only', 'Only the changed lines, with 3 lines around them (W)')}${seg('diffView', 'whole', 'Whole code', 'All of the code, with the changes highlighted in place (W)')}</span>
+        <span class="seg">${seg('diffLayout', 'split', 'Side by side', 'Before on the left, after on the right (I)')}${seg('diffLayout', 'inline', 'Inline', 'One column: removed lines (−) above added lines (+) (I)')}</span>
+        ${changes ? `<span class="seg nav"><button data-nav="-1" title="Previous change (Shift+N)">↑</button><button data-nav="1" title="Next change (N)">↓</button><span class="pos">${changes} change${changes === 1 ? '' : 's'}</span></span>` : ''}
+      </div>
+      ${note ? `<div class="empty">${esc(note)}</div>` : ''}
+      ${showTable ? `<table class="diff${inline ? ' inline' : ''}"><colgroup>${cols}</colgroup><tbody>${body}</tbody></table>` : ''}`;
+    if (whole && changes) jumpChange(1, true);
+  }
+
+  /** Scrolls to the next (1) or previous (-1) change block of the diff. */
+  function jumpChange(delta, first) {
+    const h = state.hist;
+    const marks = [...document.querySelectorAll('#hist-diff tr[data-change]')];
+    if (!h || !marks.length) return;
+    h.change = first ? 0 : (h.change + delta + marks.length) % marks.length;
+    marks.forEach((m, i) => m.classList.toggle('current', i === h.change));
+    marks[h.change].scrollIntoView({ block: 'center', behavior: first ? 'auto' : 'smooth' });
+    const pos = document.querySelector('#hist-diff .pos');
+    if (pos) pos.textContent = `${h.change + 1} of ${marks.length}`;
+  }
+
+  function setDiffOption(option, value) {
+    state[option] = value;
+    try { localStorage.setItem('xora.' + option, value); } catch (e) { /* storage unavailable: the choice lasts for this session */ }
+    renderDiff();
+  }
+
+  function renderCommitDetail(msg) {
+    const h = state.hist;
+    if (!h || msg.hash !== h.hash || !$('hist-detail')) return;
+    if (msg.error) {
+      $('hist-detail').innerHTML = `<div class="empty">${esc(msg.error)}</div>`;
+      return;
+    }
+
+    const files = msg.files || [];
+    $('hist-detail').innerHTML = `${msg.message ? `<div class="msg">${esc(msg.message)}</div>` : ''}
+      ${files.length ? `<h4>${files.length} file${files.length === 1 ? '' : 's'} in this commit</h4><ul class="files">${files.map((f) => `<li><b>${esc(f.status)}</b>${esc(f.path)}</li>`).join('')}</ul>` : ''}`;
+  }
+
+  $('hist-parts').addEventListener('click', (e) => {
+    const li = e.target.closest('li.part');
+    if (li) selectHistPart(li.dataset.key);
+  });
+  $('hist-commits').addEventListener('click', (e) => {
+    const li = e.target.closest('li.commit');
+    if (li) selectHistCommit(li.dataset.hash);
+  });
+  $('hist-filter').addEventListener('input', () => {
+    state.hist.filter = $('hist-filter').value.trim();
+    renderHistParts();
+  });
+  $('hist-body').addEventListener('click', (e) => {
+    const li = e.target.closest('.changed li[data-key]');
+    if (li) selectHistPart(li.dataset.key);
+    const option = e.target.closest('button[data-opt]');
+    if (option) setDiffOption(option.dataset.opt, option.dataset.value);
+    const nav = e.target.closest('button[data-nav]');
+    if (nav) jumpChange(Number(nav.dataset.nav));
+  });
+  $('hist-commit').addEventListener('click', (e) => {
+    const button = e.target.closest('button[data-hist]');
+    const h = state.hist;
+    if (!button || !h || !h.hash) return;
+    if (button.dataset.hist === 'copy') copyText(h.hash, 'Copied the commit hash');
+    else if (button.dataset.hist === 'details') requestCommitDetail();
+    else if (button.dataset.hist === 'open') send({ type: 'openCommit', id: h.element, hash: h.hash });
+  });
+
+  /** ↑/↓ in History move through the commits. */
+  function moveHistCommit(delta) {
+    const list = histCommits();
+    const index = list.findIndex((c) => c.hash === state.hist.hash);
+    const next = list[Math.max(0, Math.min(list.length - 1, index + delta))];
+    if (next && next.hash !== state.hist.hash) selectHistCommit(next.hash);
+  }
+
   // ---------- relations ----------
   // The components are element ids (/Tables/CustTable). The map shows direct links between them and in-between elements
   // that connect two or more of them; a line's references load on demand into the panel.
@@ -799,6 +1117,7 @@
 
   function enterRelations() {
     if (state.mode === 'relations') return;
+    if (state.mode === 'history') state.relations = [...new Set([state.hist.element, ...state.relations])].slice(0, 20);
     if (!state.relations.length) {
       const seed = state.mode === 'structure' ? (state.meta.get(state.focus) || {}).path : state.focus;
       const element = seed && (elementOf(seed) || seed);
@@ -2528,6 +2847,18 @@
 
   // ---------- toolbar & keyboard ----------
   function back() {
+    // From History, Back returns to the map shown before it.
+    if (state.mode === 'history' && state.lastView === 'relations' && state.relations.length) {
+      requestRelations(true);
+      return;
+    }
+
+    if (state.mode === 'history' && state.focusPath && state.focusPath !== 'relations') {
+      state.goingBack = true;
+      send({ type: 'focus', id: state.focusPath, view: state.lastView || undefined });
+      return;
+    }
+
     const previous = state.history.pop();
     $('btn-back').disabled = state.history.length === 0;
     if (previous) {
@@ -2566,14 +2897,26 @@
   $('btn-fit').addEventListener('click', () => fitAll());
   $('btn-center').addEventListener('click', centerFocus);
   $('btn-layout').addEventListener('click', toggleLayout);
+  /** Leaving History opens the selected part (a method) or the element in another view. */
+  function leaveHistory(view) {
+    const h = state.hist;
+    const id = h.part && h.part.includes('/Methods/') && view !== 'structure' ? h.part : h.element;
+    send({ type: 'focus', id, view: view || undefined });
+  }
+
+  $('tab-hist').addEventListener('click', enterHistory);
   $('tab-deps').addEventListener('click', () => {
-    if (state.mode === 'structure') toggleStructure();
+    if (state.mode === 'history') leaveHistory();
+    else if (state.mode === 'structure') toggleStructure();
     else if (state.mode === 'relations') {
       const id = selectedId() || state.relations[0];
       if (id) send({ type: 'focus', id });
     }
   });
-  $('tab-flow').addEventListener('click', () => { if (state.mode !== 'structure') toggleStructure(); });
+  $('tab-flow').addEventListener('click', () => {
+    if (state.mode === 'history') leaveHistory('structure');
+    else if (state.mode !== 'structure') toggleStructure();
+  });
   $('tab-rel').addEventListener('click', enterRelations);
   $('btn-snapshot').addEventListener('click', copySnapshot);
   $('btn-panel').addEventListener('click', () => togglePanel());
@@ -2604,6 +2947,16 @@
     }
 
     if (!$('finder').hidden || e.target.tagName === 'INPUT' || e.ctrlKey || e.metaKey) return;
+    if (state.mode === 'history') {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); moveHistCommit(e.key === 'ArrowDown' ? 1 : -1); }
+      else if (e.key === 'n' || e.key === 'N') jumpChange(e.shiftKey ? -1 : 1);
+      else if (e.key === 'w' || e.key === 'W') setDiffOption('diffView', state.diffView === 'whole' ? 'changes' : 'whole');
+      else if (e.key === 'i' || e.key === 'I') setDiffOption('diffLayout', state.diffLayout === 'inline' ? 'split' : 'inline');
+      else if (e.key === 'Backspace' || (e.key === 'ArrowLeft' && e.altKey)) back();
+      else if (e.key === 'p' || e.key === 'P') toast('Copy as image is for the maps; use Copy hash or select text in History.', 'info');
+      return;
+    }
+
     const id = selectedId();
     switch (e.key) {
       case 'f': case 'F': fitAll(); break;
@@ -2664,6 +3017,19 @@
       case 'state': report('state'); break;
       case 'toggle': toggleCategory(id); report('toggle ' + id + ' collapsed=' + (state.meta.get(id) || {}).collapsed); break;
       case 'structure': toggleStructure(); report('structure toggle from ' + state.mode); break;
+      case 'hist': { // selects a part (default: the most changed method), then reports the diff of its newest commit
+        const h = state.hist;
+        if (!h) { report('hist: no history loaded'); break; }
+        const part = msg.arg ? h.parts.find((p) => p.name === msg.arg || p.key === msg.arg)
+          : h.parts.filter((p) => p.category === 'Methods').sort((x, y) => y.changes - x.changes)[0];
+        if (part) selectHistPart(part.key);
+        setTimeout(() => {
+          const rows = document.querySelectorAll('table.diff tr');
+          const count = (c) => document.querySelectorAll('table.diff tr.' + c).length;
+          report(`hist part=${h.part || '-'} commits=${histCommits().length}/${h.commits.length} commit=${(h.hash || '-').slice(0, 10)} rows=${rows.length} mod=${count('mod')} add=${count('add')} del=${count('del')} text=${(($('hist-content') || {}).textContent || '').trim().replace(/\s+/g, ' ').slice(0, 100)}`);
+        }, 2500);
+        break;
+      }
       case 'edgepos': {
         // Reports where the label of the line from id to arg is drawn (rendered coordinates), for click tests.
         const edge = cy.edges().filter((e) => e.source().id() === id && e.target().id() === msg.arg)[0];

@@ -36,6 +36,16 @@ namespace Xora.Vsix
                 return flow ? package.Controller.ShowStructureMapAsync(paths[0]) : package.Controller.ShowMethodMapAsync(paths[0]);
             }));
             commands.AddCommand(Create(package, XoraIds.ShowFromEditor, _ => package.Controller.ShowFromEditorAsync()));
+
+            // Xora.ShowHistory [path] [part]: no argument uses the X++ editor (method under the caret, otherwise the element).
+            commands.AddCommand(Create(package, XoraIds.ShowHistory, args =>
+            {
+                var parts = (args ?? string.Empty).Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                return parts.Length == 0
+                    ? package.Controller.ShowHistoryFromEditorAsync()
+                    : package.Controller.ShowHistoryAsync(parts[0], parts.Skip(1).ToArray());
+            }));
+            commands.AddCommand(Create(package, XoraIds.ShowHistoryFromEditor, _ => package.Controller.ShowHistoryFromEditorAsync()));
             commands.AddCommand(Create(package, XoraIds.FindMethod, _ => package.Controller.ShowFinderAsync()));
             commands.AddCommand(Create(package, XoraIds.Diagnostics, async args =>
             {

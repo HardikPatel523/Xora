@@ -23,6 +23,7 @@
         <button role="tab" id="tab-deps" title="Dependencies: who uses it and what it uses">Dependencies</button>
         <button role="tab" id="tab-flow" title="Flow: methods with their code, and what each one calls (S)">Flow</button>
         <button role="tab" id="tab-rel" title="Relations: how several components relate to each other">Relations</button>
+        <button role="tab" id="tab-hist" title="History: who changed this element, its methods, fields, … and when (local Git)">History</button>
       </div>
       <span id="crumb-title"></span></div>
     <div class="divider"></div>
@@ -52,6 +53,22 @@
     </button>
   </div>
 
+
+  <!-- History: parts of the element | commits that changed the selected part | side-by-side diff -->
+  <section class="history" id="history" aria-label="History">
+    <div class="hist-col">
+      <div class="hist-head"><span class="hist-title">Parts</span><input id="hist-filter" type="text" placeholder="Filter methods, fields…" spellcheck="false" autocomplete="off"></div>
+      <ul class="hist-list" id="hist-parts"></ul>
+    </div>
+    <div class="hist-col">
+      <div class="hist-head" id="hist-commits-head"></div>
+      <ul class="hist-list" id="hist-commits"></ul>
+    </div>
+    <div class="hist-col hist-main">
+      <div class="hist-head hist-commit" id="hist-commit"></div>
+      <div class="hist-body" id="hist-body"></div>
+    </div>
+  </section>
 
   <!-- Relations: the components to relate -->
   <div class="relbar" id="relbar" hidden>

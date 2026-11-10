@@ -67,6 +67,30 @@
           <LocCanonicalName>.Xora.ShowFromEditor</LocCanonicalName>
         </Strings>
       </Button>
+      <!-- History of the element, or of the method under the caret (local Git, read-only). -->
+      <Button guid="guidXoraCmdSet" id="cmdShowHistory" priority="0x0105" type="Button">
+        <Parent guid="guidXoraCmdSet" id="XoraMenuGroup" />
+        <Icon guid="ImageCatalogGuid" id="History" />
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <CommandFlag>AllowParams</CommandFlag>
+        <Strings>
+          <ButtonText>Show History</ButtonText>
+          <CanonicalName>.Xora.ShowHistory</CanonicalName>
+          <LocCanonicalName>.Xora.ShowHistory</LocCanonicalName>
+        </Strings>
+      </Button>
+      <Button guid="guidXoraCmdSet" id="cmdShowHistoryContext" priority="0x0105" type="Button">
+        <Parent guid="guidXoraCmdSet" id="XoraContextMenuGroup" />
+        <Icon guid="ImageCatalogGuid" id="History" />
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <CommandFlag>DefaultInvisible</CommandFlag>
+        <CommandFlag>DynamicVisibility</CommandFlag>
+        <Strings>
+          <ButtonText>Show History</ButtonText>
+          <CanonicalName>.Xora.ShowHistoryFromEditor</CanonicalName>
+          <LocCanonicalName>.Xora.ShowHistoryFromEditor</LocCanonicalName>
+        </Strings>
+      </Button>
       <Button guid="guidXoraCmdSet" id="cmdFindMethod" priority="0x0110" type="Button">
         <Parent guid="guidXoraCmdSet" id="XoraMenuGroup" />
         <Icon guid="ImageCatalogGuid" id="Search" />
@@ -94,6 +118,7 @@
   <VisibilityConstraints>
     <VisibilityItem guid="guidXoraCmdSet" id="XoraContextMenu" context="guidXppEditorUIContext" />
     <VisibilityItem guid="guidXoraCmdSet" id="cmdShowContext" context="guidXppEditorUIContext" />
+    <VisibilityItem guid="guidXoraCmdSet" id="cmdShowHistoryContext" context="guidXppEditorUIContext" />
   </VisibilityConstraints>
 
   <Symbols>
@@ -115,6 +140,8 @@
       <IDSymbol name="cmdFindMethod" value="0x0101" />
       <IDSymbol name="cmdDiagnostics" value="0x0102" />
       <IDSymbol name="cmdShowContext" value="0x0103" />
+      <IDSymbol name="cmdShowHistory" value="0x0104" />
+      <IDSymbol name="cmdShowHistoryContext" value="0x0105" />
     </GuidSymbol>
   </Symbols>
 </CommandTable>

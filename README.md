@@ -2,7 +2,7 @@
 
 *Visual Intelligence for X++ Developers.* A Visual Studio extension for Dynamics 365 Finance & Operations / SCM developers.
 
-**Status: 0.6.1-preview prototype.** One entry point, **Xora › Show in Xora** (X++ editor right-click or Extensions menu), and three tabs:
+**Status: 0.7.1-preview prototype.** One entry point, **Xora › Show in Xora** (X++ editor right-click or Extensions menu), plus **Xora › Show History**, and four tabs:
 - **Dependencies:** who uses it and what it uses.
   - **For a method:** callers, calls, Chain of Command wrappers, event handlers and overrides.
   - **For an element** (class, table, form, data entity, view, query, map, EDT, enum, extension, menu item, security object): its dependents and dependencies, grouped by category.
@@ -15,6 +15,15 @@
   - Direct links between them, plus "in-between" elements that connect two or more of them.
   - Lines show the kind (relation, uses, form uses, extends, CoC, …) and the number of references.
   - Click a line to list the actual references, and click one to open the source at that line.
+- **History** (**Xora › Show History**, or the History tab): who changed the element, when, and what changed, from your local Git repository.
+  - Pick the whole element or one part: a method, the declaration, a field, field group, index, relation, data source, control or the properties.
+  - Commits that changed that part are listed newest first (uncommitted changes on top), with author and date.
+  - Select a commit to see the part before and after, and the commit's message and files. On "Whole element", the element's whole X++ code (declaration and all methods) is shown with that commit's changes.
+  - **Changes only / Whole code:** only the changed lines with 3 lines around them, or all of the code with the changes highlighted in place (W). Use ↑/↓ or N / Shift+N to jump between changes.
+  - **Side by side / Inline:** before and after in two columns, or one column with removed (−) and added (+) lines (I). Both choices are remembered.
+  - **Copy hash** and **Open in Azure DevOps** (the commit page from the repository's own remote).
+  - Read-only: Xora runs only `git log`, `git show`, `git cat-file` and `git remote get-url`; it never changes the repository or Git settings.
+  - From the X++ editor the method under the caret is preselected. Designer nodes (fields, field groups, …) have no Xora right-click, because that needs Microsoft's designer DLLs; open History for the element and pick the part instead.
 - **Copy map as image** (camera button, P): the whole map as a high-resolution PNG on the clipboard.
 - **Impact Analysis:** planned.
 

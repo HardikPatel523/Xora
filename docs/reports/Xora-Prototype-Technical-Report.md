@@ -10,6 +10,71 @@
 
 ---
 
+## 0k. Update 13: diff views — changes only / whole code, side by side / inline (2026-11-10, 0.7.1)
+
+**What it does:**
+- **Changes only / Whole code:** the History diff shows either the changed lines with 3 lines of context (as before), or the whole method/part with the changes highlighted in place.
+  - Whole code scrolls to the first change.
+  - ↑/↓ buttons (N / Shift+N) step through the change blocks ("1 of 2").
+- **Side by side / Inline:** two columns, or one column where a changed line appears as − (old) above + (new).
+- **Header:** sticky, with a `+added −removed` line count.
+- **Remembered:** both choices persist in the page's local storage; keys W and I toggle them.
+- **Whole element:** for a commit on "Whole element", the element's whole X++ code (declaration and all methods in file order) is shown with that commit's changes, under the list of changed parts.
+
+**How:**
+- `HistoryService.GetDiffAsync` now returns every line (`LineDiff.WholeText`); the page folds for "changes only", so switching views needs no round-trip.
+- The pseudo part `Source` (already a valid part key for the bridge) joins the code parts in file order (`ElementPart.Order`, set by `ElementPartReader`).
+
+**Verified:**
+- 182 unit tests (161 pass, 21 database tests skipped). New: whole-text diff; `Source` part, which covers modified, unchanged on a relabel, and added in the first commit.
+- 39/39 harness checks, 14 of them new: whole-element code diff, stat, defaults, whole code without folding, next/previous and wrap-around, inline rows and markers, remembered choices, W/I keys.
+
+**Not verified:** in Visual Studio itself (no VS run for this update).
+
+## 0j. Update 12: History per element and per part (2026-11-10, 0.7.0)
+
+**What it does:** **Xora › Show History** (X++ editor right-click, Extensions menu, or the fourth tab, **History**) shows who changed an element, when, and what changed.
+- **Parts:** the element is split into parts: declaration, each method, properties, and each named item of its collections (fields, field groups, indexes, relations, delete actions, mappings, data sources, controls, design). "Whole element" lists every commit.
+- **Commits:** the commits that changed the selected part, newest first, with author, date and a kind badge (added / modified / removed). Uncommitted changes appear on top as "Uncommitted changes".
+- **Change:** selecting a commit shows the part before and after, side by side (line numbers, X++ highlighting, unchanged runs folded). On "Whole element" it lists the parts the commit changed (click one to see it), plus the commit message and files.
+- **Actions:** Copy hash; Open in Azure DevOps (the commit page from the repository's own `origin` remote, https only, credentials stripped); ↑/↓ moves through commits; Dependencies/Flow/Relations tabs open the selected method or the element.
+- **Command Window:** `Xora.ShowHistory <element> [part]`.
+
+**How:**
+- **Version control:** only local Git. All custom models on the reference VM (I4C, I4D, I4CTestSuite) are Git repositories, so TFVC was not needed.
+- **`GitVersionControl`** runs read-only subcommands only (`log`, `show`, `cat-file`, `remote get-url`), enforced by an allow-list and a unit test.
+  - Each call adds `-c safe.directory=<repo>` (repositories owned by another account), `core.fsmonitor=false` and `GIT_OPTIONAL_LOCKS=0`.
+  - It runs without a shell, with a timeout and cancellation. Global Git configuration is never changed.
+- **`HistoryService`** loads up to 400 commits of the element's XML (`git log --follow`), reads every version with one `cat-file --batch`, and splits each into parts (`ElementPartReader`). Comparing neighbouring versions tells which parts each commit changed.
+  - The oldest loaded commit of a truncated history claims no changes.
+  - Snapshots are cached (4 elements).
+- **`LineDiff`:** LCS line diff with prefix/suffix trimming, a size cap, and 3 lines of context.
+- **Bridge:** four new validated messages: `history{id,part?}`, `historyDiff{id,part,hash}`, `commitDetail{id,hash}` and `openCommit{id,hash}`. Part keys and hashes are matched against strict patterns (`WORKING` is never opened).
+- **Fix:** the Relations component bar could show outside Relations (`display:flex` overrode `hidden`).
+
+**Verified:**
+- 180 unit tests: 159 pass and 21 are skipped (the database integration tests, which need elevation). New tests cover:
+  - line diff;
+  - part reader;
+  - Git guard, quoting and commit URL;
+  - history service with a fake repository;
+  - bridge validation;
+  - an integration test on the real I4C repository.
+- **Real I4C repository, `/Tables/CsInvLenTrns`:** 182 commits and 258 parts. A per-part diff and the commit's files load, and the Azure DevOps commit URL is built.
+- **VS 2026 experimental instance:** both commands registered (`Xora.ShowHistory`, `Xora.ShowHistoryFromEditor`). `Xora.ShowHistory /Tables/CsInvLenTrns` loaded 182 commits and 258 parts in 1.5 s. A standard element (`SalesFormLetter`, not in Git) reports "no local Git history".
+- **Harness:** 25/25 interaction checks, including:
+  - tab seeding with the focused method;
+  - grouping and the removed-part style;
+  - commit → changed parts, message and files;
+  - part → filtered commits and diff rows;
+  - escaping;
+  - ↑/↓, the filter, Open in Azure DevOps, and leaving History.
+
+**Not verified:**
+- The rendered History page inside VS. The VS start window covered the IDE during the automated run, so there is no screenshot.
+- The editor right-click itself; it uses the same visibility rule as "Show in Xora".
+- Opening the commit page in a browser.
+
 ## 0i. Update 11: Relations view (2026-11-08, 0.6.0)
 
 **What it does:** a third tab, **Relations**, shows how a set of components relate.

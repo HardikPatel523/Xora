@@ -22,8 +22,10 @@ namespace Xora.Vsix
         public const int FindMethod = 0x0101;
         public const int Diagnostics = 0x0102;
         public const int ShowFromEditor = 0x0103;
+        public const int ShowHistory = 0x0104;
+        public const int ShowHistoryFromEditor = 0x0105;
 
-        public const string Version = "0.6.1-preview";
+        public const string Version = "0.7.1-preview";
     }
 
     [PackageRegistration(UseManagedResourcesOnly = true, AllowsBackgroundLoading = true)]

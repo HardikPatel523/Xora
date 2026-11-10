@@ -42,6 +42,9 @@ Xora.Show /Classes/SalesFormLetter/Methods/run          (Dependencies of a metho
 Xora.Show /Tables/CustTable                             (Dependencies of an element)
 Xora.Show /Classes/SalesFormLetter flow                 (Flow)
 Xora.Show /Tables/CustTable /Tables/SalesTable /Classes/SalesFormLetter   (Relations: two or more paths)
+Xora.ShowHistory /Tables/CsInvLenTrns                   (History of an element, local Git)
+Xora.ShowHistory /Tables/CsInvLenTrns /Tables/CsInvLenTrns/Methods/insert   (History with a part preselected)
+Xora.ShowHistory /Tables/CsInvLenTrns FieldGroups/AutoReport
 Xora.Diagnostics flow /Forms/CustTable
 Xora.Diagnostics
 Xora.Diagnostics navigate /Tables/CustTable/Methods/insert

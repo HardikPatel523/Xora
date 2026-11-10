@@ -182,6 +182,49 @@ namespace Xora.Tests
         }
 
         [TestMethod]
+        public void Parses_HistoryMessages()
+        {
+            Assert.IsTrue(BridgeProtocol.TryParse("{\"type\":\"history\",\"id\":\"/Classes/A\"}", out var h, out _));
+            Assert.AreEqual("/Classes/A", h.Id);
+            Assert.IsNull(h.Part);
+
+            Assert.IsTrue(BridgeProtocol.TryParse("{\"type\":\"history\",\"id\":\"/Classes/A\",\"part\":\"/Classes/A/Methods/run\"}", out var hm, out _));
+            Assert.AreEqual("/Classes/A/Methods/run", hm.Part);
+
+            Assert.IsTrue(BridgeProtocol.TryParse("{\"type\":\"historyDiff\",\"id\":\"/Tables/T\",\"part\":\"FieldGroups/AutoReport\",\"hash\":\"0123456789abcdef0123456789abcdef01234567\"}", out var d, out _));
+            Assert.AreEqual("FieldGroups/AutoReport", d.Part);
+            Assert.AreEqual("0123456789abcdef0123456789abcdef01234567", d.Hash);
+
+            Assert.IsTrue(BridgeProtocol.TryParse("{\"type\":\"historyDiff\",\"id\":\"/Forms/F\",\"part\":\"Controls/Grid_1.Name-x@2\",\"hash\":\"WORKING\"}", out var w, out _));
+            Assert.AreEqual("WORKING", w.Hash);
+
+            Assert.IsTrue(BridgeProtocol.TryParse("{\"type\":\"commitDetail\",\"id\":\"/Classes/A\",\"hash\":\"abc1234\"}", out var c, out _));
+            Assert.AreEqual("abc1234", c.Hash);
+            Assert.IsTrue(BridgeProtocol.TryParse("{\"type\":\"openCommit\",\"id\":\"/Classes/A\",\"hash\":\"abc1234\"}", out var o, out _));
+            Assert.AreEqual("openCommit", o.Type);
+        }
+
+        [DataTestMethod]
+        [DataRow("{\"type\":\"history\"}")]
+        [DataRow("{\"type\":\"history\",\"id\":\"C:\\\\repo\\\\x.xml\"}")]
+        [DataRow("{\"type\":\"history\",\"id\":\"/Classes/A\",\"part\":5}")]
+        [DataRow("{\"type\":\"history\",\"id\":\"/Classes/A\",\"part\":\"../../etc\"}")]
+        [DataRow("{\"type\":\"historyDiff\",\"id\":\"/Classes/A\",\"hash\":\"abc1234\"}")]
+        [DataRow("{\"type\":\"historyDiff\",\"id\":\"/Classes/A\",\"part\":\"Declaration\"}")]
+        [DataRow("{\"type\":\"historyDiff\",\"id\":\"/Classes/A\",\"part\":\"Declaration\",\"hash\":\"HEAD\"}")]
+        [DataRow("{\"type\":\"historyDiff\",\"id\":\"/Classes/A\",\"part\":\"Declaration\",\"hash\":\"--output=x\"}")]
+        [DataRow("{\"type\":\"historyDiff\",\"id\":\"/Classes/A\",\"part\":\"Fields/A B\",\"hash\":\"abc1234\"}")]
+        [DataRow("{\"type\":\"commitDetail\",\"id\":\"/Classes/A\",\"hash\":\"abc\"}")]
+        [DataRow("{\"type\":\"commitDetail\",\"id\":\"/Classes/A\",\"hash\":\"ABC1234\"}")]
+        [DataRow("{\"type\":\"openCommit\",\"id\":\"/Classes/A\",\"hash\":\"WORKING\"}")]
+        [DataRow("{\"type\":\"openCommit\",\"id\":\"/Classes/A\",\"hash\":\"abc1234; calc.exe\"}")]
+        public void Rejects_InvalidHistoryMessages(string json)
+        {
+            Assert.IsFalse(BridgeProtocol.TryParse(json, out _, out var error));
+            Assert.IsNotNull(error);
+        }
+
+        [TestMethod]
         public void Rejects_MoreThanTwentyComponents()
         {
             var ids = string.Join(",", Enumerable.Range(0, BridgeProtocol.MaxComponents + 1).Select(i => "\"/Tables/T" + i + "\""));

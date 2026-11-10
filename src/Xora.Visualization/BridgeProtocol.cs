@@ -42,6 +42,12 @@ namespace Xora.Visualization
 
         /// <summary>For <c>relationDetail</c>: the dependency end of the link (<see cref="Id"/> is the dependent end).</summary>
         public string TargetId { get; set; }
+
+        /// <summary>History: a part key (method path, <c>Fields/AccountNum</c>, <c>Declaration</c>, …).</summary>
+        public string Part { get; set; }
+
+        /// <summary>History: a commit hash (7–40 hex) or <c>WORKING</c> (uncommitted changes).</summary>
+        public string Hash { get; set; }
     }
 
     /// <summary>
@@ -49,8 +55,10 @@ namespace Xora.Visualization
     /// untrusted: unknown types, malformed ids and out-of-range values are rejected.
     /// <list type="bullet">
     /// <item>page → VS: ready, expand{id,dir,offset}, open{id,module?,line?,callTarget?}, focus{id,view?}, calls{id,instance},
-    /// relations{ids}, relationDetail{id,target,requestId}, search{query,requestId}, findMethod, log{text}</item>
-    /// <item>VS → page: theme, graph, fragment, structure, structureCalls, relationDetail, searchResult, status, showFinder</item>
+    /// relations{ids}, relationDetail{id,target,requestId}, history{id,part?}, historyDiff{id,part,hash}, commitDetail{id,hash},
+    /// openCommit{id,hash}, search{query,requestId}, findMethod, log{text}</item>
+    /// <item>VS → page: theme, graph, fragment, structure, structureCalls, relationDetail, history, historyDiff, commitDetail,
+    /// searchResult, status, showFinder</item>
     /// </list>
     /// </summary>
     public static class BridgeProtocol
@@ -65,8 +73,15 @@ namespace Xora.Visualization
 
         private static readonly HashSet<string> Types = new HashSet<string>(StringComparer.Ordinal)
         {
-            "ready", "expand", "open", "focus", "calls", "relations", "relationDetail", "search", "findMethod", "log",
+            "ready", "expand", "open", "focus", "calls", "relations", "relationDetail", "history", "historyDiff", "commitDetail", "openCommit",
+            "search", "findMethod", "log",
         };
+
+        private static readonly System.Text.RegularExpressions.Regex PartKey =
+            new System.Text.RegularExpressions.Regex(@"^[A-Za-z]{1,40}(/[A-Za-z0-9_@.\-]{1,128})?$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+        private static readonly System.Text.RegularExpressions.Regex CommitHash =
+            new System.Text.RegularExpressions.Regex("^([0-9a-f]{7,40}|WORKING)$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
         public static bool TryParse(string json, out BridgeMessage message, out string error)
         {
@@ -184,6 +199,50 @@ namespace Xora.Visualization
 
                     message.TargetId = targetId;
                     message.RequestId = ReadInt(data, "requestId", 0, int.MaxValue) ?? 0;
+                    break;
+
+                case "history":
+                case "historyDiff":
+                case "commitDetail":
+                case "openCommit":
+                    if (!ReadId(data, message, ref error))
+                    {
+                        return false;
+                    }
+
+                    var partRequired = type == "historyDiff";
+                    if (data.TryGetValue("part", out var part) && part != null)
+                    {
+                        if (!(part is string key) || key.Length > ElementPath.MaxLength || !(PartKey.IsMatch(key) || ElementPath.IsValid(key)))
+                        {
+                            error = "invalid part";
+                            return false;
+                        }
+
+                        message.Part = key;
+                    }
+                    else if (partRequired)
+                    {
+                        error = "invalid part";
+                        return false;
+                    }
+
+                    if (type != "history")
+                    {
+                        if (!(data.TryGetValue("hash", out var hash) && hash is string h && CommitHash.IsMatch(h)))
+                        {
+                            error = "invalid hash";
+                            return false;
+                        }
+
+                        message.Hash = h;
+                        if (type == "openCommit" && h == "WORKING")
+                        {
+                            error = "invalid hash";
+                            return false;
+                        }
+                    }
+
                     break;
 
                 case "search":

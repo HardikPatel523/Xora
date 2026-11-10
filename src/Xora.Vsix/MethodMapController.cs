@@ -476,6 +476,14 @@ namespace Xora.Vsix
                 case "relationDetail":
                     _ = package.JoinableTaskFactory.RunAsync(() => LoadRelationDetailAsync(message));
                     break;
+                case "history":
+                    _ = package.JoinableTaskFactory.RunAsync(() => ShowHistoryAsync(message.Id, message.Part));
+                    break;
+                case "historyDiff":
+                case "commitDetail":
+                case "openCommit":
+                    _ = package.JoinableTaskFactory.RunAsync(() => HistoryRequestAsync(message));
+                    break;
                 case "open":
                     _ = package.JoinableTaskFactory.RunAsync(() => OpenAsync(message));
                     break;
@@ -516,6 +524,161 @@ namespace Xora.Vsix
                 Post(new Dictionary<string, object> { ["type"] = "fragment", ["anchor"] = message.Id, ["dir"] = dir, ["nodes"] = new object[0], ["edges"] = new object[0], ["error"] = Describe(ex) });
                 XoraLog.Error("Expand failed for " + message.Id, ex);
             }
+        }
+
+        /// <summary>
+        /// History view: commits (local Git) that changed the element of <paramref name="path"/>, per part. A method path
+        /// preselects that method; <paramref name="parts"/> may name candidate part keys (first one that exists wins).
+        /// </summary>
+        public async Task ShowHistoryAsync(string path, params string[] parts)
+        {
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+            await EnsureViewAsync();
+            if (!ElementPath.TryParse(path, out var parsed))
+            {
+                Post(Status("error", "Not a valid element or method path", "Expected a path such as /Tables/CustTable or /Classes/SalesFormLetter/Methods/run."));
+                return;
+            }
+
+            focusCts.Cancel();
+            focusCts = new CancellationTokenSource();
+            var token = focusCts.Token;
+            Post(new Dictionary<string, object> { ["type"] = "loading", ["text"] = parsed.ElementName + " · history" });
+            try
+            {
+                var current = await GetSessionAsync(token); // history needs only the metadata folders and Git, not the database
+                var watch = Stopwatch.StartNew();
+                var history = await Task.Run(() => current.HistoryService.GetHistoryAsync(parsed.Value, HistoryService.DefaultMaxCommits, token), token);
+                var candidates = (parts ?? new string[0]).Where(p => !string.IsNullOrEmpty(p)).Concat(parsed.IsMethod ? new[] { parsed.Value } : new string[0]);
+                var selected = candidates.FirstOrDefault(c => history.Parts.Any(p => string.Equals(p.Key, c, StringComparison.OrdinalIgnoreCase)));
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(token);
+                Post(new Dictionary<string, object>
+                {
+                    ["type"] = "history",
+                    ["element"] = history.ElementId,
+                    ["title"] = history.Title,
+                    ["kind"] = history.Kind,
+                    ["file"] = history.File,
+                    ["repository"] = history.Repository,
+                    ["versioned"] = history.IsVersioned,
+                    ["truncated"] = history.Truncated,
+                    ["part"] = selected,
+                    ["elapsedMs"] = history.ElapsedMilliseconds,
+                    ["notices"] = history.Notices.Select(n => new Dictionary<string, object> { ["level"] = n.Level.ToString().ToLowerInvariant(), ["text"] = n.Text }).ToList(),
+                    ["parts"] = history.Parts.Select(p => new Dictionary<string, object>
+                    {
+                        ["key"] = p.Key, ["category"] = p.Category, ["name"] = p.Name, ["code"] = p.IsCode, ["exists"] = p.Exists, ["changes"] = p.Changes,
+                    }).ToList(),
+                    ["commits"] = history.Commits.Select(c => new Dictionary<string, object>
+                    {
+                        ["hash"] = c.Hash,
+                        ["author"] = c.Author,
+                        ["email"] = c.Email,
+                        ["date"] = c.Date.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture),
+                        ["subject"] = c.Subject,
+                        ["changes"] = c.Changes.Select(x => new Dictionary<string, object> { ["key"] = x.Key, ["kind"] = x.Kind }).ToList(),
+                    }).ToList(),
+                });
+                XoraLog.Info($"History {parsed.Display}: {history.Commits.Count} commits, {history.Parts.Count} parts, versioned={history.IsVersioned}, {watch.ElapsedMilliseconds} ms");
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex) when (!(ex is OutOfMemoryException))
+            {
+                await ReportErrorAsync("Could not load the history", ex);
+            }
+        }
+
+        /// <summary>History: Show History for the method under the caret (or the element) in the X++ editor.</summary>
+        public async Task ShowHistoryFromEditorAsync()
+        {
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+            var context = EditorAccess.GetXppContext(EditorAccess.GetActiveSnapshot());
+            XoraLog.Info("Editor context (history): " + (context?.ToString() ?? "no X++ editor"));
+            if (context == null || (context.CandidatePaths.Count == 0 && context.ElementCandidates.Count == 0))
+            {
+                await ShowFinderAsync("No X++ editor is active. Search for a class, table or form, then open its History tab.");
+                return;
+            }
+
+            var element = context.CandidatePaths.Count > 0 ? ElementPath.Parse(context.CandidatePaths[0]).ElementRootPath : context.ElementCandidates[0];
+            await ShowHistoryAsync(element, context.CandidatePaths.ToArray());
+        }
+
+        private async Task HistoryRequestAsync(BridgeMessage message)
+        {
+            Dictionary<string, object> reply;
+            try
+            {
+                var current = await GetSessionAsync(package.DisposalToken);
+                var history = current.HistoryService;
+                switch (message.Type)
+                {
+                    case "historyDiff":
+                        var diff = await Task.Run(() => history.GetDiffAsync(message.Id, message.Part, message.Hash, HistoryService.DefaultMaxCommits, package.DisposalToken));
+                        reply = new Dictionary<string, object>
+                        {
+                            ["type"] = "historyDiff",
+                            ["part"] = diff.Key,
+                            ["hash"] = diff.Hash,
+                            ["name"] = diff.Name,
+                            ["code"] = diff.IsCode,
+                            ["kind"] = diff.Kind,
+                            ["rows"] = diff.Rows.Select(r => new Dictionary<string, object> { ["t"] = r.Type, ["l"] = r.Left, ["r"] = r.Right, ["ln"] = r.LeftNo, ["rn"] = r.RightNo, ["n"] = r.Count }).ToList(),
+                        };
+                        break;
+
+                    case "commitDetail":
+                        if (message.Hash == HistoryService.WorkingCopy)
+                        {
+                            reply = new Dictionary<string, object> { ["type"] = "commitDetail", ["hash"] = message.Hash, ["message"] = "Changes in the working copy that are not committed yet.", ["files"] = new object[0], ["url"] = false };
+                            break;
+                        }
+
+                        var commit = await Task.Run(() => history.GetCommitAsync(message.Id, message.Hash, package.DisposalToken));
+                        var url = await Task.Run(() => history.GetCommitUrlAsync(message.Id, message.Hash, package.DisposalToken));
+                        reply = new Dictionary<string, object>
+                        {
+                            ["type"] = "commitDetail",
+                            ["hash"] = commit?.Hash ?? message.Hash,
+                            ["author"] = commit?.Author,
+                            ["email"] = commit?.Email,
+                            ["date"] = commit?.Date.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture),
+                            ["message"] = commit?.Message,
+                            ["parents"] = commit?.Parents ?? new string[0],
+                            ["files"] = (commit?.Files ?? new CommitFile[0]).Select(f => new Dictionary<string, object> { ["status"] = f.Status, ["path"] = f.Path }).ToList(),
+                            ["url"] = url != null,
+                        };
+                        break;
+
+                    default: // openCommit: the browser opens the commit page built from the repository's own remote (https only)
+                        var link = await Task.Run(() => history.GetCommitUrlAsync(message.Id, message.Hash, package.DisposalToken));
+                        await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+                        if (link == null)
+                        {
+                            Post(new Dictionary<string, object> { ["type"] = "toast", ["level"] = "warning", ["text"] = "No web address is known for this repository." });
+                            return;
+                        }
+
+                        Process.Start(new ProcessStartInfo(link) { UseShellExecute = true });
+                        XoraLog.Info("Opened commit page " + link);
+                        Post(new Dictionary<string, object> { ["type"] = "toast", ["level"] = "info", ["text"] = "Opening the commit in your browser…" });
+                        return;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            catch (Exception ex) when (!(ex is OutOfMemoryException))
+            {
+                XoraLog.Error("History request failed: " + message.Type, ex);
+                reply = new Dictionary<string, object> { ["type"] = message.Type, ["part"] = message.Part, ["hash"] = message.Hash, ["error"] = Describe(ex) };
+            }
+
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+            Post(reply);
         }
 
         /// <summary>Relations view: how the given components (element or method paths) relate, directly or through one element.</summary>
@@ -824,6 +987,7 @@ namespace Xora.Vsix
                         ElementService = elementService,
                         StructureService = new StructureMapService(xref, catalog, sources),
                         RelationsService = new RelationsService(elementService, xref, catalog),
+                        HistoryService = new HistoryService(new GitVersionControl(), p => locator.Find(p, null), ElementPartReader.Read),
                     };
                 }, cancellationToken);
                 return session;
@@ -878,6 +1042,8 @@ namespace Xora.Vsix
             public ElementMapService ElementService { get; set; }
 
             public RelationsService RelationsService { get; set; }
+
+            public HistoryService HistoryService { get; set; }
 
             public StructureMapService StructureService { get; set; }
         }
