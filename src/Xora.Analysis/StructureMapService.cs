@@ -20,12 +20,16 @@ namespace Xora.Analysis
         /// <summary>Calls loaded when a method is expanded (10–500).</summary>
         public int MaxCalls { get; set; } = 150;
 
+        /// <summary>Possible implementations listed under one call to an interface or abstract method (0–50).</summary>
+        public int MaxImplementations { get; set; } = 12;
+
         // No test-model filter: Structure Map shows calls only, and production code cannot call into test models,
         // so a filter would only hide test code's own calls.
         public StructureMapOptions Normalize() => new StructureMapOptions
         {
             MaxCodeLines = Math.Max(20, Math.Min(2000, MaxCodeLines)),
             MaxCalls = Math.Max(10, Math.Min(500, MaxCalls)),
+            MaxImplementations = Math.Max(0, Math.Min(50, MaxImplementations)),
         };
     }
 
@@ -130,6 +134,76 @@ namespace Xora.Analysis
             return map;
         }
 
+        /// <summary>Kinds of links between path steps that are not recorded calls (Impact relations), with the card label.</summary>
+        public static readonly IReadOnlyDictionary<string, string> PathLinks = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["dispatch"] = "implements",
+            ["wrapped by"] = "wraps",
+            ["triggers"] = "handles",
+        };
+
+        /// <summary>
+        /// Flow of a path from Impact: the element of the first method, with each method on the path expanded into its calls
+        /// down to the last one. <paramref name="links"/>[i] says how method i+1 is reached from method i (an Impact relation:
+        /// <c>calls</c>, <c>dispatch</c>, <c>wrapped by</c>, <c>triggers</c>, …). A step that is not among the recorded calls
+        /// (a base/interface call, a CoC wrapper, an event handler) is inserted under its parent and labelled as such.
+        /// </summary>
+        public async Task<StructureMap> BuildPathAsync(IReadOnlyList<string> methodIds, IReadOnlyList<string> links, StructureMapOptions options, CancellationToken cancellationToken)
+        {
+            options = (options ?? new StructureMapOptions()).Normalize();
+            var watch = Stopwatch.StartNew();
+            var ids = (methodIds ?? new string[0]).Where(id => ElementPath.TryParse(id, out var p) && p.IsMethod).ToList();
+            if (ids.Count == 0)
+            {
+                throw new ArgumentException("A path needs at least one method.", nameof(methodIds));
+            }
+
+            var map = await BuildAsync(ids[0], options, cancellationToken).ConfigureAwait(false);
+            var node = map.Root.Children?.FirstOrDefault(m => SamePath(m.Id, ids[0]));
+            if (node == null)
+            {
+                return map;
+            }
+
+            map.PathIds.Add(node.Id);
+            var modules = await GetModulesAsync(options, cancellationToken).ConfigureAwait(false);
+            for (var i = 1; i < ids.Count; i++)
+            {
+                if (node.Children == null)
+                {
+                    await LoadCallsAsync(node, modules, options, cancellationToken).ConfigureAwait(false);
+                }
+
+                var next = node.Children.FirstOrDefault(c => SamePath(c.Id, ids[i]));
+                if (next == null)
+                {
+                    var link = links != null && i - 1 < links.Count ? links[i - 1] : null;
+                    var path = ElementPath.Parse(ids[i]);
+                    var parent = ElementPath.Parse(node.Id);
+                    next = CreateMethod(path, null, FindSource(path, null), options);
+                    next.PathLink = link != null && PathLinks.TryGetValue(link, out var label) ? label : null;
+                    if (next.PathLink == "implements")
+                    {
+                        next.ImplementsId = node.Id;
+                    }
+
+                    next.Note = next.PathLink == "implements" ? $"Runs when {parent.Display} is called on a {path.OwnerDisplay} object (base-class or interface call; possible, not certain)."
+                        : next.PathLink == "wraps" ? $"Chain of Command wrapper of {parent.Display}: it runs around it and calls next."
+                        : next.PathLink == "handles" ? $"Event handler subscribed to {parent.Display}: it runs when {parent.Display} runs."
+                        : $"Reached from {parent.Display} in Impact, but not a recorded call of it.";
+                    node.Children.Insert(0, next);
+                }
+
+                map.PathIds.Add(next.Id);
+                node = next;
+            }
+
+            // The last card shows its own call count like any other card.
+            await CountCallsAsync(new[] { node }, null, null, modules, cancellationToken).ConfigureAwait(false);
+            map.ElapsedMilliseconds = watch.ElapsedMilliseconds;
+            return map;
+        }
+
         /// <summary>Loads the methods called by <paramref name="methodPath"/>, ordered by their first call site.</summary>
         public async Task<StructureNode> ExpandAsync(string methodPath, StructureMapOptions options, CancellationToken cancellationToken)
         {
@@ -183,9 +257,87 @@ namespace Xora.Analysis
                 known[callee.Value] = link.OtherId;
             }
 
+            await AddImplementationsAsync(node, known, modules, options, cancellationToken).ConfigureAwait(false);
             await CountCallsAsync(node.Children, known, null, modules, cancellationToken).ConfigureAwait(false);
             node.ChildrenTotal = links.Select(l => l.Total).FirstOrDefault();
             node.Calls = node.ChildrenTotal;
+        }
+
+        /// <summary>
+        /// A call to an interface method or an abstract method has no code of its own: the code that runs is one of its
+        /// implementations (recorded MethodOverride). They are listed right after the call, marked as possible — which one
+        /// runs depends on the object at runtime. Custom code first.
+        /// </summary>
+        private async Task AddImplementationsAsync(StructureNode node, Dictionary<string, int> known, ModuleContext modules, StructureMapOptions options,
+            CancellationToken cancellationToken)
+        {
+            if (options.MaxImplementations == 0)
+            {
+                return;
+            }
+
+            var abstractCalls = node.Children.Where(c => c.ImplementsId == null && known.ContainsKey(c.Id) && IsInterfaceOrAbstract(c)).ToList();
+            if (abstractCalls.Count == 0)
+            {
+                return;
+            }
+
+            var links = await xref.GetLinksAsync(new LinkQuery
+            {
+                AnchorIds = abstractCalls.Select(c => known[c.Id]).Distinct().ToList(),
+                Direction = Direction.Upstream,
+                Kind = ReferenceKind.MethodOverride,
+                Limit = options.MaxImplementations,
+                PreferredModuleIds = modules.Preferred,
+            }, cancellationToken).ConfigureAwait(false);
+
+            foreach (var call in abstractCalls)
+            {
+                var id = known[call.Id];
+                var implementations = links.Where(l => l.AnchorId == id).ToList();
+                if (implementations.Count == 0)
+                {
+                    continue;
+                }
+
+                var total = implementations[0].Total;
+                var callPath = ElementPath.Parse(call.Id);
+                call.Note = $"{callPath.Display} has no code of its own: one of its {total} implementation{(total == 1 ? string.Empty : "s")} runs, depending on the object at runtime" +
+                            (total > implementations.Count ? $" (the first {implementations.Count} are listed, custom code first)." : ".");
+                var at = node.Children.IndexOf(call) + 1;
+                foreach (var link in implementations)
+                {
+                    if (!ElementPath.TryParse(link.OtherPath, out var impl) || !impl.IsMethod || node.Children.Any(c => SamePath(c.Id, impl.Value)))
+                    {
+                        continue;
+                    }
+
+                    var module = modules.Name(link.OtherModuleId);
+                    var child = CreateMethod(impl, module, FindSource(impl, module), options);
+                    child.Line = call.Line;
+                    child.ImplementsId = call.Id;
+                    child.Note = $"Possible implementation of {callPath.Display}: it runs when the object is a {impl.OwnerDisplay} (not certain).";
+                    node.Children.Insert(at++, child);
+                }
+            }
+        }
+
+        /// <summary>True for a method declared abstract, or a method of an interface (from its source).</summary>
+        private bool IsInterfaceOrAbstract(StructureNode call)
+        {
+            if (call.Signature?.Modifiers?.Contains("abstract") == true)
+            {
+                return true;
+            }
+
+            if (!ElementPath.TryParse(call.Id, out var path) || path.Root != "Classes")
+            {
+                return false;
+            }
+
+            var element = sources?.GetElementSource(ElementPath.Parse(path.ElementRootPath), call.Module);
+            var header = element?.Declaration == null ? null : MethodSignature.DeclarationHeader(element.Declaration);
+            return header != null && Regex.IsMatch(header, @"\binterface\b", RegexOptions.CultureInvariant);
         }
 
         /// <summary>

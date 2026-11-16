@@ -189,7 +189,51 @@ namespace Xora.Vsix
             }
         }
 
-        /// <summary>Shows the Dependencies of the class/table/form open in the X++ editor; falls back to the finder.</summary>
+        /// <summary>
+        /// Flow of a path from Impact: the first method's element with every method on the path expanded, down to the last
+        /// one, so the whole chain from an affected method to the change is visible.
+        /// </summary>
+        public async Task ShowFlowPathAsync(IReadOnlyList<string> methodIds, IReadOnlyList<string> links)
+        {
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+            await EnsureViewAsync();
+            var ids = (methodIds ?? new string[0]).ToList();
+            if (ids.Count == 0)
+            {
+                return;
+            }
+
+            focusCts.Cancel();
+            focusCts = new CancellationTokenSource();
+            var token = focusCts.Token;
+            Post(new Dictionary<string, object> { ["type"] = "loading", ["text"] = ElementPath.Parse(ids[0]).Display + " → " + ElementPath.Parse(ids[ids.Count - 1]).Display });
+            try
+            {
+                var current = await GetSessionAsync(token);
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(token);
+                if (!current.Status.Available)
+                {
+                    PostXRefUnavailable(current);
+                    return;
+                }
+
+                var watch = Stopwatch.StartNew();
+                var map = await Task.Run(() => current.StructureService.BuildPathAsync(ids, links, package.Options.ToStructureMapOptions(), token), token);
+                Remember(map.Root);
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(token);
+                Post(StructurePayload.Create(map, current.Xref.Description));
+                XoraLog.Info($"Flow path {ids.Count} methods ({string.Join(" > ", ids.Select(i => ElementPath.Parse(i).Display))}): {map.PathIds.Count} expanded, {watch.ElapsedMilliseconds} ms");
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex) when (!(ex is OutOfMemoryException))
+            {
+                await ReportErrorAsync("Could not build the flow", ex);
+            }
+        }
+
+        /// <summary>Shows the Impact of the class/table/form open in the X++ editor; falls back to the finder.</summary>
         public async Task ShowElementFromEditorAsync()
         {
             await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
@@ -224,11 +268,11 @@ namespace Xora.Vsix
                 XoraLog.Warn("Could not resolve element candidates: " + ex.Message);
             }
 
-            await ShowMethodMapAsync(path);
+            await ShowImpactAsync(path);
         }
 
         /// <summary>
-        /// "Show in Xora": Dependencies of the X++ method under the caret, or of the class/table/form when the caret is
+        /// "Show in Xora": Impact of the X++ method under the caret, or of the class/table/form when the caret is
         /// not inside a method; falls back to the finder without an X++ editor.
         /// </summary>
         public async Task ShowFromEditorAsync()
@@ -265,7 +309,7 @@ namespace Xora.Vsix
                 XoraLog.Warn("Could not resolve editor context candidates: " + ex.Message);
             }
 
-            await ShowMethodMapAsync(path);
+            await ShowImpactAsync(path);
         }
 
         public async Task ShowFinderAsync(string message = null)
@@ -350,6 +394,11 @@ namespace Xora.Vsix
             {
                 await ShowStructureMapAsync(arguments.Substring(5).Trim());
                 report.AppendLine("Flow requested for " + arguments.Substring(5).Trim());
+            }
+            else if (arguments.StartsWith("impact ", StringComparison.OrdinalIgnoreCase))
+            {
+                await ShowImpactAsync(arguments.Substring(7).Trim());
+                report.AppendLine("Impact requested for " + arguments.Substring(7).Trim());
             }
 
             var text = report.ToString();
@@ -460,9 +509,10 @@ namespace Xora.Vsix
                     PostTheme();
                     break;
                 case "focus":
+                    // Impact replaced the Dependencies view: a focus without a view opens Impact.
                     _ = package.JoinableTaskFactory.RunAsync(() => message.View == BridgeProtocol.StructureView
                         ? ShowStructureMapAsync(message.Id)
-                        : ShowMethodMapAsync(message.Id));
+                        : ShowImpactAsync(message.Id));
                     break;
                 case "expand":
                     _ = package.JoinableTaskFactory.RunAsync(() => ExpandAsync(message));
@@ -483,6 +533,12 @@ namespace Xora.Vsix
                 case "commitDetail":
                 case "openCommit":
                     _ = package.JoinableTaskFactory.RunAsync(() => HistoryRequestAsync(message));
+                    break;
+                case "impact":
+                    _ = package.JoinableTaskFactory.RunAsync(() => ShowImpactAsync(message.Id));
+                    break;
+                case "flowPath":
+                    _ = package.JoinableTaskFactory.RunAsync(() => ShowFlowPathAsync(message.Ids, message.Links));
                     break;
                 case "open":
                     _ = package.JoinableTaskFactory.RunAsync(() => OpenAsync(message));
@@ -679,6 +735,106 @@ namespace Xora.Vsix
 
             await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
             Post(reply);
+        }
+
+        /// <summary>
+        /// Impact (a mode of Dependencies): everything that can be affected by a change to the method, field, enum value or
+        /// element, up to the entry points a tester can run. The page also gets the element's methods, fields and enum values
+        /// so another part can be picked.
+        /// </summary>
+        public async Task ShowImpactAsync(string path)
+        {
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+            await EnsureViewAsync();
+            var target = ImpactPaths.Normalize(path);
+            if (target == null)
+            {
+                Post(Status("error", "Not a valid impact target", "Expected a method, field, enum value or element path, such as /Tables/CustTable/Fields/AccountNum."));
+                return;
+            }
+
+            focusCts.Cancel();
+            focusCts = new CancellationTokenSource();
+            var token = focusCts.Token;
+            var element = ElementPath.Parse(target).ElementRootPath;
+            var (label, owner) = ImpactPaths.Describe(target);
+            Post(new Dictionary<string, object> { ["type"] = "loading", ["text"] = (ImpactPaths.KindOf(target) == ImpactPaths.ElementKind ? label : owner + "." + label) + " · impact" });
+            try
+            {
+                var current = await GetSessionAsync(token);
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(token);
+                if (!current.Status.Available)
+                {
+                    PostXRefUnavailable(current);
+                    return;
+                }
+
+                var options = new ImpactOptions { ExcludeTestModels = package.Options.ToMethodMapOptions().ExcludeTestModels };
+                var watch = Stopwatch.StartNew();
+                var result = await Task.Run(() => current.ImpactService.AnalyzeAsync(target, options, token), token);
+                var targets = await Task.Run(() => ReadImpactTargets(current, element), token);
+                foreach (var item in result.Items.Where(i => i.Module != null))
+                {
+                    moduleByNode[item.Id] = item.Module;
+                }
+
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(token);
+                Post(ImpactPayload.Create(result, element, targets, current.Xref.Description));
+                XoraLog.Info($"Impact {target}: {result.Items.Count} items, {result.Items.Count(i => i.EntryKind != null)} entry points, depth {result.DepthReached}, " +
+                             $"truncated={result.Truncated}, engine {result.ElapsedMilliseconds} ms, total {watch.ElapsedMilliseconds} ms");
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex) when (!(ex is OutOfMemoryException))
+            {
+                XoraLog.Error("Impact failed for " + target, ex);
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+                Post(ImpactPayload.Error(target, "Could not analyse the impact: " + Describe(ex)));
+            }
+        }
+
+        /// <summary>Methods, fields and enum values of the element (from its source file), for the Impact target picker.</summary>
+        private static IReadOnlyList<ImpactTargetOption> ReadImpactTargets(Session current, string elementId)
+        {
+            try
+            {
+                var element = ElementPath.Parse(elementId);
+                var file = current.Locator.Find(element, null);
+                if (file == null || !File.Exists(file))
+                {
+                    return new ImpactTargetOption[0];
+                }
+
+                // Every part with an identity of its own: methods, fields, field groups, indexes, relations, data sources,
+                // controls, enum values, … (the declaration, properties and design count as the element itself).
+                var parts = ElementPartReader.Read(File.ReadAllText(file), elementId).Values.OrderBy(p => p.Order);
+                var options = new List<ImpactTargetOption>();
+                foreach (var part in parts)
+                {
+                    string id = null;
+                    if (part.Category == "Methods")
+                    {
+                        id = ElementPath.TryParse(part.Key, out var method) && method.IsMethod ? method.Value : null;
+                    }
+                    else if (part.Category != "Declaration" && part.Category != "Properties" && part.Category != "Design")
+                    {
+                        id = element.Value + "/" + part.Category + "/" + part.Name;
+                    }
+
+                    if (id != null && ElementPath.IsValid(id) && ImpactPaths.KindOf(id) != ImpactPaths.ElementKind)
+                    {
+                        options.Add(new ImpactTargetOption { Id = id, Category = part.Category, Name = part.Name });
+                    }
+                }
+
+                return options;
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is FormatException)
+            {
+                XoraLog.Warn("Could not read the parts of " + elementId + ": " + ex.Message);
+                return new ImpactTargetOption[0];
+            }
         }
 
         /// <summary>Relations view: how the given components (element or method paths) relate, directly or through one element.</summary>
@@ -987,6 +1143,7 @@ namespace Xora.Vsix
                         ElementService = elementService,
                         StructureService = new StructureMapService(xref, catalog, sources),
                         RelationsService = new RelationsService(elementService, xref, catalog),
+                        ImpactService = new ImpactService(xref, catalog),
                         HistoryService = new HistoryService(new GitVersionControl(), p => locator.Find(p, null), ElementPartReader.Read),
                     };
                 }, cancellationToken);
@@ -1044,6 +1201,8 @@ namespace Xora.Vsix
             public RelationsService RelationsService { get; set; }
 
             public HistoryService HistoryService { get; set; }
+
+            public ImpactService ImpactService { get; set; }
 
             public StructureMapService StructureService { get; set; }
         }

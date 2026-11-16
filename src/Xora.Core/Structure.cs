@@ -305,6 +305,18 @@ namespace Xora.Core
         /// <summary>Short explanation, e.g. why the code or the calls are missing.</summary>
         public string Note { get; set; }
 
+        /// <summary>
+        /// For a possible implementation listed under a call to an interface or abstract method: that method's path. Which
+        /// implementation runs depends on the object at runtime.
+        /// </summary>
+        public string ImplementsId { get; set; }
+
+        /// <summary>
+        /// On a path opened from Impact, how this card is reached from its parent when it is not a recorded call:
+        /// <c>implements</c> (base or interface call), <c>wraps</c> (Chain of Command) or <c>handles</c> (event handler).
+        /// </summary>
+        public string PathLink { get; set; }
+
         /// <summary>Children: members of the root, or calls of a method. Null when not loaded yet.</summary>
         public List<StructureNode> Children { get; set; }
 
@@ -325,6 +337,9 @@ namespace Xora.Core
         public string SelectedId { get; set; }
 
         public StructureNode Root { get; set; }
+
+        /// <summary>A path opened from Impact (method ids, top caller first), expanded card by card; empty otherwise.</summary>
+        public List<string> PathIds { get; } = new List<string>();
 
         public List<Notice> Notices { get; } = new List<Notice>();
 

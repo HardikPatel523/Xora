@@ -236,6 +236,28 @@ namespace Xora.XRef
                 "GROUP BY s.Path, t.Path, r.Kind ORDER BY s.Path, MIN(r.Line);";
         }
 
+        /// <summary>
+        /// Everything that references any of the given names (all reference kinds except tags), aggregated per target,
+        /// source and kind — one level of Impact Analysis. Uses the References_TargetId index.
+        /// Parameters: @t0.. (target name ids), @max (row cap).
+        /// </summary>
+        public static string Referencing(int targets) =>
+            Preamble +
+            "SELECT TOP (@max) r.TargetId, r.SourceId, r.Kind, COUNT(*) AS Refs, MIN(r.Line) AS FirstLine, s.Path, s.ModuleId " +
+            "FROM dbo.[References] r JOIN dbo.Names s ON s.Id = r.SourceId " +
+            "WHERE r.TargetId IN (" + Params("t", targets) + ") AND r.Kind <> 9 " +
+            "GROUP BY r.TargetId, r.SourceId, r.Kind, s.Path, s.ModuleId ORDER BY r.TargetId, s.Path;";
+
+        /// <summary>
+        /// Names under an element (any of the @p0.. "Root/Name/%" prefixes) whose last segment is @suffix ("%/PartName"),
+        /// without metadata property suffixes — how a field group, index, control or data source is spelled in X++ and in metadata.
+        /// </summary>
+        public static string NamesEndingWith(int prefixes) =>
+            Preamble +
+            "SELECT TOP (@max) n.Id, n.Path, n.ModuleId FROM dbo.Names n WHERE (" +
+            string.Join(" OR ", Enumerable.Range(0, prefixes).Select(i => "n.Path LIKE @p" + i + " ESCAPE N'\\'")) +
+            ") AND n.Path NOT LIKE N'%?%' AND n.Path LIKE @suffix ESCAPE N'\\' ORDER BY n.Path;";
+
         public const string NamesByPrefix =
             Preamble +
             "SELECT TOP (@max) n.Id, n.Path, n.ModuleId FROM dbo.Names n " +

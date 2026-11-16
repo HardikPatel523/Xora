@@ -2,9 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using Microsoft.VisualStudio;
 using Microsoft.VisualStudio.ComponentModelHost;
 using Microsoft.VisualStudio.Editor;
 using Microsoft.VisualStudio.Shell;
+using Microsoft.VisualStudio.Shell.Interop;
 using Microsoft.VisualStudio.Text;
 using Microsoft.VisualStudio.Text.Editor;
 using Microsoft.VisualStudio.TextManager.Interop;
@@ -28,6 +30,12 @@ namespace Xora.Navigation
 
         public bool IsXpp => string.Equals(ContentType, XppContentType, StringComparison.OrdinalIgnoreCase);
 
+        /// <summary>Where the view came from (<c>document window</c> or <c>last active text view</c>), for the log.</summary>
+        public string Source { get; set; }
+
+        /// <summary>Content type of the other view that was looked at and not used (e.g. <c>Output</c>), for the log; null if none.</summary>
+        public string SkippedContentType { get; set; }
+
         /// <summary>MEF content type of the D365 X++ editor (verified on tools 7.0.8199.32).</summary>
         public const string XppContentType = "X++";
     }
@@ -48,16 +56,60 @@ namespace Xora.Navigation
 
         public override string ToString() =>
             $"doc={Snapshot?.DocumentPath} type={Snapshot?.ContentType} caret={Snapshot?.CaretLine + 1} kind={ElementKind} " +
-            $"class={Location?.RootClass} nested={Location?.NestedClass} method={Location?.Method} candidates=[{string.Join(", ", CandidatePaths)}]";
+            $"class={Location?.RootClass} nested={Location?.NestedClass} method={Location?.Method} candidates=[{string.Join(", ", CandidatePaths)}] " +
+            $"from={Snapshot?.Source}{(Snapshot?.SkippedContentType != null ? " (skipped " + Snapshot.SkippedContentType + ")" : string.Empty)}";
     }
 
     public static class EditorAccess
     {
+        /// <summary>
+        /// The editor the user works in: the active document window's text view first (so a tool window such as Output,
+        /// whose pane is also a text view, never stands in for the code editor), then the text manager's last active view.
+        /// An X++ view wins; otherwise the first view found is returned.
+        /// </summary>
         public static EditorSnapshot GetActiveSnapshot()
         {
             ThreadHelper.ThrowIfNotOnUIThread();
-            if (!(Package.GetGlobalService(typeof(SVsTextManager)) is IVsTextManager textManager) ||
-                textManager.GetActiveView(0, null, out var vsView) != 0 || vsView == null)
+            var document = CreateSnapshot(ActiveDocumentView(), "document window");
+            var last = CreateSnapshot(LastActiveTextView(), "last active text view");
+            var chosen = document?.IsXpp == true ? document : last?.IsXpp == true ? last : document ?? last;
+            var other = ReferenceEquals(chosen, document) ? last : document;
+            if (chosen != null && other != null && !ReferenceEquals(other.View, chosen.View))
+            {
+                chosen.SkippedContentType = other.ContentType;
+            }
+
+            return chosen;
+        }
+
+        /// <summary>Text view of the active document window (the last document the user worked in), or null.</summary>
+        private static IVsTextView ActiveDocumentView()
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            if (Package.GetGlobalService(typeof(SVsShellMonitorSelection)) is IVsMonitorSelection selection &&
+                selection.GetCurrentElementValue((uint)VSConstants.VSSELELEMID.SEID_DocumentFrame, out var value) == VSConstants.S_OK &&
+                value is IVsWindowFrame frame)
+            {
+                return VsShellUtilities.GetTextView(frame);
+            }
+
+            return null;
+        }
+
+        /// <summary>The text manager's last active text view; this can be a tool window pane (Output, Immediate).</summary>
+        private static IVsTextView LastActiveTextView()
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            return Package.GetGlobalService(typeof(SVsTextManager)) is IVsTextManager textManager &&
+                   textManager.GetActiveView(0, null, out var vsView) == VSConstants.S_OK
+                ? vsView
+                : null;
+        }
+
+        private static EditorSnapshot CreateSnapshot(IVsTextView vsView, string source)
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            if (vsView == null)
             {
                 return null;
             }
@@ -75,6 +127,7 @@ namespace Xora.Navigation
             return new EditorSnapshot
             {
                 View = view,
+                Source = source,
                 DocumentPath = document?.FilePath,
                 ContentType = view.TextBuffer.ContentType.TypeName,
                 CaretLine = snapshot.GetLineNumberFromPosition(view.Caret.Position.BufferPosition.Position),

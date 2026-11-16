@@ -20,7 +20,7 @@
     </button>
     <div class="crumb" id="crumb"><span class="brand">Xora</span>
       <div class="tabs" role="tablist" aria-label="View">
-        <button role="tab" id="tab-deps" title="Dependencies: who uses it and what it uses">Dependencies</button>
+        <button role="tab" id="tab-impact" title="Impact: everything a change to this method, element, field, field group, control, … can affect, up to the entry points to retest (I)">Impact</button>
         <button role="tab" id="tab-flow" title="Flow: methods with their code, and what each one calls (S)">Flow</button>
         <button role="tab" id="tab-rel" title="Relations: how several components relate to each other">Relations</button>
         <button role="tab" id="tab-hist" title="History: who changed this element, its methods, fields, … and when (local Git)">History</button>
@@ -67,6 +67,18 @@
     <div class="hist-col hist-main">
       <div class="hist-head hist-commit" id="hist-commit"></div>
       <div class="hist-body" id="hist-body"></div>
+    </div>
+  </section>
+
+  <!-- Impact: what to analyse (element, methods, fields, field groups, controls, …) | everything a change can affect, entry points first -->
+  <section class="impact" id="impact" aria-label="Impact">
+    <div class="hist-col">
+      <div class="hist-head"><span class="hist-title">Analyse</span><input id="imp-filter" type="text" placeholder="Filter methods, fields, controls…" spellcheck="false" autocomplete="off"></div>
+      <ul class="hist-list" id="imp-targets"></ul>
+    </div>
+    <div class="hist-col hist-main">
+      <div class="hist-head imp-head" id="imp-head"></div>
+      <div class="hist-body imp-body" id="imp-body"></div>
     </div>
   </section>
 

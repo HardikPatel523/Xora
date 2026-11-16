@@ -353,6 +353,88 @@ namespace Xora.Tests
         }
 
         [TestMethod]
+        public async Task CallToInterfaceOrAbstractMethod_ListsPossibleImplementationsAfterIt()
+        {
+            const string Caller = "/Classes/Saver/Methods/save";
+            var xref = new FakeXRefSource()
+                .Ref(Caller, "/Classes/SysPackable/Methods/pack", line: 5)
+                .Ref(Caller, "/Classes/Shape/Methods/area", line: 7)
+                .Ref(Caller, "/Classes/Helper/Methods/log", line: 9)
+                .Ref("/Classes/OrderContract/Methods/pack", "/Classes/SysPackable/Methods/pack", ReferenceKind.MethodOverride, sourceModule: "Contoso")
+                .Ref("/Forms/OrderForm/Methods/pack", "/Classes/SysPackable/Methods/pack", ReferenceKind.MethodOverride)
+                .Ref("/Classes/Circle/Methods/area", "/Classes/Shape/Methods/area", ReferenceKind.MethodOverride)
+                .Ref("/Classes/LogV2/Methods/log", "/Classes/Helper/Methods/log", ReferenceKind.MethodOverride)
+                .Ref("/Classes/OrderContract/Methods/pack", "/Classes/Global/Methods/con2Str", line: 3, sourceModule: "Contoso");
+            var sources = new FakeMethodSources()
+                .Element("/Classes/SysPackable", "public interface SysPackable\n{\n}", ("pack", "public container pack()\n{\n}"))
+                .Element("/Classes/Shape", "abstract class Shape\n{\n}", ("area", "public abstract real area()\n{\n}"))
+                .Element("/Classes/Helper", "class Helper\n{\n}", ("log", "public void log()\n{\n    info('x');\n}"))
+                .Element("/Classes/OrderContract", "class OrderContract implements SysPackable\n{\n}", ("pack", "public container pack()\n{\n    return con2Str(x);\n}"));
+
+            var node = await Service(xref, sources).ExpandAsync(Caller, null, CancellationToken.None);
+
+            CollectionAssert.AreEqual(
+                new[] { "/Classes/SysPackable/Methods/pack", "/Classes/OrderContract/Methods/pack", "/Forms/OrderForm/Methods/pack", "/Classes/Shape/Methods/area", "/Classes/Circle/Methods/area", "/Classes/Helper/Methods/log" },
+                node.Children.Select(c => c.Id).ToArray(),
+                "implementations follow their interface/abstract call (custom code first); a concrete method's overrides are not listed");
+            var implementation = node.Children[1];
+            Assert.AreEqual("/Classes/SysPackable/Methods/pack", implementation.ImplementsId);
+            Assert.AreEqual(5, implementation.Line);
+            Assert.AreEqual(1, implementation.Calls, "implementations show their own calls");
+            Assert.IsTrue(implementation.HasSource);
+            StringAssert.Contains(implementation.Note, "Possible implementation");
+            StringAssert.Contains(node.Children[0].Note, "2 implementations");
+            Assert.AreEqual("/Classes/Shape/Methods/area", node.Children[4].ImplementsId);
+            Assert.AreEqual(3, node.ChildrenTotal, "the call count is still the recorded calls");
+        }
+
+        [TestMethod]
+        public async Task Path_FromImpact_ExpandsEveryStepDownToTheTarget()
+        {
+            // importLength → doImport → Base.doImportData ⇒ (dispatch) Quote.doImportData → Helper.insert ⇒ (CoC) Helper_Extension.insert → Line.sync
+            var xref = new FakeXRefSource()
+                .Ref("/Classes/Importer/Methods/importLength", "/Classes/Importer/Methods/doImport", line: 129)
+                .Ref("/Classes/Importer/Methods/importLength", "/Classes/Log/Methods/write", line: 130)
+                .Ref("/Classes/Importer/Methods/doImport", "/Classes/Importer/Methods/doImportData", line: 73)
+                .Ref("/Classes/QuoteImporter/Methods/doImportData", "/Classes/Importer/Methods/doImportData", ReferenceKind.MethodOverride)
+                .Ref("/Classes/QuoteImporter/Methods/doImportData", "/Classes/Helper/Methods/insert", line: 18)
+                .Ref("/Classes/Helper_Extension/Methods/insert", "/Tables/Line/Methods/sync", line: 46);
+            var sources = new FakeMethodSources()
+                .Element("/Classes/Importer", "class Importer\n{\n}",
+                    ("importLength", "void importLength()\n{\n    this.doImport();\n}"),
+                    ("doImport", "void doImport()\n{\n    this.doImportData();\n}"),
+                    ("doImportData", "void doImportData()\n{\n}"))
+                .Element("/Classes/QuoteImporter", "class QuoteImporter extends Importer\n{\n}", ("doImportData", "void doImportData()\n{\n    Helper::insert();\n}"))
+                .Element("/Classes/Helper_Extension", "[ExtensionOf(classStr(Helper))]\nfinal class Helper_Extension\n{\n}", ("insert", "void insert()\n{\n    next insert();\n    Line::sync();\n}"));
+            var ids = new[]
+            {
+                "/Classes/Importer/Methods/importLength", "/Classes/Importer/Methods/doImport", "/Classes/Importer/Methods/doImportData",
+                "/Classes/QuoteImporter/Methods/doImportData", "/Classes/Helper/Methods/insert", "/Classes/Helper_Extension/Methods/insert", "/Tables/Line/Methods/sync",
+            };
+            var links = new[] { "calls", "calls", "dispatch", "calls", "wrapped by", "calls" };
+
+            var map = await Service(xref, sources).BuildPathAsync(ids, links, null, CancellationToken.None);
+
+            CollectionAssert.AreEqual(ids, map.PathIds.ToArray(), "every step was found or inserted");
+            Assert.AreEqual("/Classes/Importer", map.FocusId);
+            Assert.AreEqual(2, map.Root.Children.Single(c => c.Id == ids[0]).Children.Count, "the first method shows all of its calls");
+            var path = new List<StructureNode> { map.Root.Children.Single(c => c.Id == ids[0]) };
+            for (var k = 1; k < ids.Length; k++)
+            {
+                path.Add(path[k - 1].Children.Single(c => c.Id == ids[k]));
+            }
+
+            Assert.AreEqual(73, path[2].Line, "recorded calls keep their call line");
+            Assert.AreEqual("implements", path[3].PathLink, "an implementation is inserted under the base method it is called through");
+            Assert.AreEqual(ids[2], path[3].ImplementsId);
+            StringAssert.Contains(path[3].Note, "base-class or interface call");
+            Assert.AreEqual("wraps", path[5].PathLink, "a CoC wrapper is inserted under the method it wraps");
+            Assert.IsNull(path[6].PathLink, "the target is a recorded call of the wrapper");
+            Assert.AreEqual(46, path[6].Line);
+            Assert.IsNull(path[6].Children, "the last card is not expanded");
+        }
+
+        [TestMethod]
         public async Task Expand_MethodNotInXRef_ExplainsWhy()
         {
             var node = await Service(new FakeXRefSource(), new FakeMethodSources()).ExpandAsync("/Classes/New/Methods/build", null, CancellationToken.None);

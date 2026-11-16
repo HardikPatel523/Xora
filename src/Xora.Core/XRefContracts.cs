@@ -123,6 +123,26 @@ namespace Xora.Core
         public int References { get; set; }
     }
 
+    /// <summary>One element that references a target name (Impact Analysis), aggregated per target, source and kind.</summary>
+    public sealed class XRefReferencing
+    {
+        public int TargetId { get; set; }
+
+        public int SourceId { get; set; }
+
+        /// <summary>Referencing path as recorded: X++ (<c>/Classes/C/Methods/m</c>) or metadata (<c>Form/F/…?DataField</c>).</summary>
+        public string SourcePath { get; set; }
+
+        public short SourceModuleId { get; set; }
+
+        public ReferenceKind Kind { get; set; }
+
+        public int References { get; set; }
+
+        /// <summary>First line of the reference in the source's X++ code (0 for metadata).</summary>
+        public int FirstLine { get; set; }
+    }
+
     public sealed class XRefModule
     {
         public short Id { get; set; }
@@ -218,6 +238,19 @@ namespace Xora.Core
         /// </summary>
         Task<IReadOnlyList<XRefReference>> GetReferencesBetweenAsync(IReadOnlyCollection<string> sourceNames, IReadOnlyCollection<string> targetNames,
             int maxResults, CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Everything that references any of <paramref name="targetIds"/> (every reference kind except tags), aggregated per
+        /// target, source and kind. At most <paramref name="maxRows"/> rows.
+        /// </summary>
+        Task<IReadOnlyList<XRefReferencing>> GetReferencingAsync(IReadOnlyCollection<int> targetIds, int maxRows, CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Names below any of <paramref name="elementNames"/> (e.g. <c>Table/CustTable</c>, <c>/Tables/CustTable</c>) whose last
+        /// segment is <paramref name="lastSegment"/>, without metadata property suffixes. Used to find every spelling of a part
+        /// (field group, index, control, data source, …).
+        /// </summary>
+        Task<IReadOnlyList<XRefName>> FindNamesEndingWithAsync(IReadOnlyCollection<string> elementNames, string lastSegment, int maxResults, CancellationToken cancellationToken);
     }
 
     /// <summary>Classifies modules (packages) as custom or Microsoft and identifies test models.</summary>

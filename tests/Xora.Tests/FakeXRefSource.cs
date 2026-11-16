@@ -257,6 +257,40 @@ namespace Xora.Tests
             return Task.FromResult(result);
         }
 
+        public Task<IReadOnlyList<XRefReferencing>> GetReferencingAsync(IReadOnlyCollection<int> targetIds, int maxRows, CancellationToken cancellationToken)
+        {
+            Queries++;
+            var set = new HashSet<int>(targetIds);
+            IReadOnlyList<XRefReferencing> result = references
+                .Where(r => set.Contains(r.target) && r.kind != ReferenceKind.Tag)
+                .GroupBy(r => (r.target, r.source, r.kind))
+                .Select(g => new XRefReferencing
+                {
+                    TargetId = g.Key.target,
+                    SourceId = g.Key.source,
+                    Kind = g.Key.kind,
+                    References = g.Count(),
+                    FirstLine = g.Min(r => r.line),
+                    SourcePath = names[g.Key.source - 1].Path,
+                    SourceModuleId = names[g.Key.source - 1].ModuleId,
+                })
+                .OrderBy(x => x.TargetId).ThenBy(x => x.SourcePath, StringComparer.Ordinal)
+                .Take(maxRows)
+                .ToList();
+            return Task.FromResult(result);
+        }
+
+        public Task<IReadOnlyList<XRefName>> FindNamesEndingWithAsync(IReadOnlyCollection<string> elementNames, string lastSegment, int maxResults, CancellationToken cancellationToken)
+        {
+            Queries++;
+            IReadOnlyList<XRefName> result = names
+                .Where(n => n.Path.IndexOf('?') < 0 && n.Path.EndsWith("/" + lastSegment, StringComparison.OrdinalIgnoreCase) &&
+                            elementNames.Any(e => n.Path.StartsWith(e + "/", StringComparison.OrdinalIgnoreCase)))
+                .Take(maxResults)
+                .ToList();
+            return Task.FromResult(result);
+        }
+
         private static string ElementOwner(string path)
         {
             var segments = path.Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries);

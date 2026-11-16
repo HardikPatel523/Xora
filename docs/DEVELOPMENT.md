@@ -38,14 +38,19 @@ The classic VSIX project (`src/Xora.Vsix/Xora.Vsix.csproj`) may show limited Int
 ## Useful commands inside Visual Studio (Command Window)
 
 ```
-Xora.Show /Classes/SalesFormLetter/Methods/run          (Dependencies of a method)
-Xora.Show /Tables/CustTable                             (Dependencies of an element)
+Xora.Show /Classes/SalesFormLetter/Methods/run          (Impact of a method)
+Xora.Show /Tables/CustTable                             (Impact of an element)
+Xora.Show /Tables/CustTable/Fields/CustGroup            (Impact of a field; also FieldGroups/…, Indexes/…, Relations/…)
+Xora.Show /Forms/CustTable/Controls/Grid                (Impact of a form control; also DataSources/…)
+Xora.Show /Enums/SalesStatus/EnumValues/Invoiced        (Impact of an enum value)
 Xora.Show /Classes/SalesFormLetter flow                 (Flow)
 Xora.Show /Tables/CustTable /Tables/SalesTable /Classes/SalesFormLetter   (Relations: two or more paths)
 Xora.ShowHistory /Tables/CsInvLenTrns                   (History of an element, local Git)
 Xora.ShowHistory /Tables/CsInvLenTrns /Tables/CsInvLenTrns/Methods/insert   (History with a part preselected)
 Xora.ShowHistory /Tables/CsInvLenTrns FieldGroups/AutoReport
 Xora.Diagnostics flow /Forms/CustTable
+Xora.Diagnostics impact /Tables/CustTable/FieldGroups/Classification
+Xora.Diagnostics map /Classes/SalesFormLetter/Methods/run   (the former Dependencies map; no longer a tab)
 Xora.Diagnostics
 Xora.Diagnostics navigate /Tables/CustTable/Methods/insert
 ```

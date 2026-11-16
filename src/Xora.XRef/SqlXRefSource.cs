@@ -338,6 +338,56 @@ namespace Xora.XRef
             return result;
         }
 
+        public async Task<IReadOnlyList<XRefReferencing>> GetReferencingAsync(IReadOnlyCollection<int> targetIds, int maxRows, CancellationToken cancellationToken)
+        {
+            var result = new List<XRefReferencing>();
+            var ids = (targetIds ?? new int[0]).Where(id => id > 0).Distinct().ToList();
+            foreach (var batch in Batch(ids, 200))
+            {
+                var remaining = maxRows - result.Count;
+                if (remaining <= 0)
+                {
+                    break;
+                }
+
+                await QueryAsync(XRefSql.Referencing(batch.Count), cmd =>
+                {
+                    AddValues(cmd, "t", batch, SqlDbType.Int);
+                    cmd.Parameters.Add("@max", SqlDbType.Int).Value = remaining;
+                }, r => result.Add(new XRefReferencing
+                {
+                    TargetId = r.GetInt32(0),
+                    SourceId = r.GetInt32(1),
+                    Kind = (ReferenceKind)Convert.ToByte(r.GetValue(2)),
+                    References = Convert.ToInt32(r.GetValue(3)),
+                    FirstLine = r.IsDBNull(4) ? 0 : Convert.ToInt32(r.GetValue(4)),
+                    SourcePath = r.GetString(5),
+                    SourceModuleId = r.GetInt16(6),
+                }), cancellationToken).ConfigureAwait(false);
+            }
+
+            return result;
+        }
+
+        public async Task<IReadOnlyList<XRefName>> FindNamesEndingWithAsync(IReadOnlyCollection<string> elementNames, string lastSegment, int maxResults, CancellationToken cancellationToken)
+        {
+            var result = new List<XRefName>();
+            var prefixes = (elementNames ?? new string[0]).Where(n => !string.IsNullOrEmpty(n)).Distinct(StringComparer.OrdinalIgnoreCase).Take(20).ToList();
+            if (prefixes.Count == 0 || string.IsNullOrEmpty(lastSegment))
+            {
+                return result;
+            }
+
+            var moduleNames = (await GetModulesAsync(cancellationToken).ConfigureAwait(false)).ToDictionary(m => m.Id, m => m.Name);
+            await QueryAsync(XRefSql.NamesEndingWith(prefixes.Count), cmd =>
+            {
+                AddValues(cmd, "p", prefixes.Select(p => XRefSql.EscapeLike(p) + "/%").ToList(), SqlDbType.NVarChar, 500);
+                cmd.Parameters.Add("@suffix", SqlDbType.NVarChar, 500).Value = "%/" + XRefSql.EscapeLike(lastSegment);
+                cmd.Parameters.Add("@max", SqlDbType.Int).Value = Math.Max(1, Math.Min(2000, maxResults));
+            }, r => result.Add(ReadName(r, moduleNames)), cancellationToken).ConfigureAwait(false);
+            return result;
+        }
+
         public async Task<IReadOnlyList<XRefCoLocatedAttribute>> GetElementHandlersAsync(string elementCodePath, IReadOnlyCollection<string> attributePaths, CancellationToken cancellationToken)
         {
             var index = await GetHandlerIndexAsync(attributePaths, cancellationToken).ConfigureAwait(false);

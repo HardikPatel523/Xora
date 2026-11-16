@@ -224,6 +224,64 @@ namespace Xora.Tests
             Assert.IsNotNull(error);
         }
 
+        [DataTestMethod]
+        [DataRow("/Classes/SalesFormLetter/Methods/run")]
+        [DataRow("/Tables/CustTable/Fields/AccountNum")]
+        [DataRow("/Enums/SalesStatus/EnumValues/Invoiced")]
+        [DataRow("/Edts/CustAccount")]
+        public void Parses_ImpactMessage(string id)
+        {
+            Assert.IsTrue(BridgeProtocol.TryParse("{\"type\":\"impact\",\"id\":\"" + id + "\"}", out var message, out var error), error);
+            Assert.AreEqual("impact", message.Type);
+            Assert.AreEqual(id, message.Id);
+        }
+
+        [DataTestMethod]
+        [DataRow("{\"type\":\"impact\"}")]
+        [DataRow("{\"type\":\"impact\",\"id\":5}")]
+        [DataRow("{\"type\":\"impact\",\"id\":\"Table/CustTable/TableFieldString/AccountNum\"}")]
+        [DataRow("{\"type\":\"impact\",\"id\":\"/Tables/CustTable/Fields/Account Num\"}")]
+        [DataRow("{\"type\":\"impact\",\"id\":\"/Tables/CustTable'; DROP TABLE Names--\"}")]
+        [DataRow("{\"type\":\"impact\",\"id\":\"C:\\\\Windows\\\\x.xml\"}")]
+        public void Rejects_InvalidImpactMessages(string json)
+        {
+            Assert.IsFalse(BridgeProtocol.TryParse(json, out _, out var error));
+            Assert.IsNotNull(error);
+        }
+
+        [TestMethod]
+        public void Parses_FlowPath()
+        {
+            Assert.IsTrue(BridgeProtocol.TryParse("{\"type\":\"flowPath\",\"ids\":[\"/Classes/A/Methods/go\",\"/Classes/B/Methods/run\",\"/Classes/C/Methods/run\"],\"links\":[\"calls\",\"dispatch\"]}", out var m, out var error), error);
+            CollectionAssert.AreEqual(new[] { "/Classes/A/Methods/go", "/Classes/B/Methods/run", "/Classes/C/Methods/run" }, m.Ids.ToList());
+            CollectionAssert.AreEqual(new[] { "calls", "dispatch" }, m.Links.ToList());
+
+            Assert.IsTrue(BridgeProtocol.TryParse("{\"type\":\"flowPath\",\"ids\":[\"/Forms/F/Methods/init\"]}", out var single, out _));
+            Assert.AreEqual(0, single.Links.Count);
+        }
+
+        [DataTestMethod]
+        [DataRow("{\"type\":\"flowPath\"}")]
+        [DataRow("{\"type\":\"flowPath\",\"ids\":[]}")]
+        [DataRow("{\"type\":\"flowPath\",\"ids\":[\"/Tables/CustTable\"]}")]
+        [DataRow("{\"type\":\"flowPath\",\"ids\":[\"/Classes/A/Methods/go\",5]}")]
+        [DataRow("{\"type\":\"flowPath\",\"ids\":[\"C:\\\\x.xml\"]}")]
+        [DataRow("{\"type\":\"flowPath\",\"ids\":[\"/Classes/A/Methods/go\"],\"links\":\"calls\"}")]
+        [DataRow("{\"type\":\"flowPath\",\"ids\":[\"/Classes/A/Methods/go\"],\"links\":[\"<script>\"]}")]
+        [DataRow("{\"type\":\"flowPath\",\"ids\":[\"/Classes/A/Methods/go\"],\"links\":[\"calls\"]}")]
+        public void Rejects_InvalidFlowPaths(string json)
+        {
+            Assert.IsFalse(BridgeProtocol.TryParse(json, out _, out var error));
+            Assert.IsNotNull(error);
+        }
+
+        [TestMethod]
+        public void Rejects_TooLongFlowPath()
+        {
+            var ids = string.Join(",", Enumerable.Range(0, BridgeProtocol.MaxPathLength + 1).Select(i => "\"/Classes/C" + i + "/Methods/m\""));
+            Assert.IsFalse(BridgeProtocol.TryParse("{\"type\":\"flowPath\",\"ids\":[" + ids + "]}", out _, out _));
+        }
+
         [TestMethod]
         public void Rejects_MoreThanTwentyComponents()
         {

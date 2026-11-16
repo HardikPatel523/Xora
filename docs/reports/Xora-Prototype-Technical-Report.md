@@ -10,6 +10,115 @@
 
 ---
 
+## 0n. Update 16: Show flow follows the Impact chain (2026-11-16, 0.8.2)
+
+**What it does:** **Show flow** on an Impact item opens a single Flow covering the chain from that item down to the change. For example: `importLength → doImport → doImportData ⇒ SalesQuotation.doImportData → readFromLines → insertIntoAttribSetLine → createAttribSetLine → insert → syncReferencePurchaseOrder`.
+- Every method on the chain is expanded into its calls.
+- The path cards are highlighted and the last card (the change) is selected.
+- The view ends on the change, at 45 % zoom at most.
+- Steps that are not recorded calls are inserted under their parent and labelled: *implements* (base-class or interface call), *wraps* (Chain of Command) and *handles* (event handler).
+
+Before, Show flow opened only the item's own element, with one level of calls.
+
+**How:**
+- The page sends `flowPath{ids, links}`: the run of methods from the item towards the target, and the Impact relation of each step.
+- `BridgeProtocol` validates it: method paths only, at most 40; links are lowercase words, one fewer than the methods.
+- `StructureMapService.BuildPathAsync` loads the calls of each step and inserts the steps it cannot find among them.
+
+**Also fixed:** Flow opened from Impact or History did not fit its view. Those views hide the graph canvas, and Cytoscape kept its 0×0 size. `setMode` now calls `cy.resize()`.
+
+**Verified:**
+- Unit tests: 278 pass, including path build (call, base/interface and CoC steps) and `flowPath` bridge validation (accepted and rejected messages).
+- Harness: a 9-step path opened from Impact. Before the resize fix: zoom 1.00, 2 of 9 path cards visible. After: zoom 0.45, the change and the 4 steps before it visible, the inserted step labelled.
+- VS 2026 experimental instance, real data: Impact of `CsAtrAttribSetLine.syncReferencePurchaseOrder`, then Show flow on `CsAtrImportFromExcelBase.importLength`. The 9-step path was built in 281 ms (48 cards), with `CsAtrImportFromExcel_SalesQuotation.doImportData` labelled *implements*, the change selected and zoom 0.45.
+
+---
+
+## 0m. Update 15: Show in Xora reads the code editor, not the Output window (2026-11-16, 0.8.1)
+
+**Problem:** right-click › Show in Xora on a method sometimes opened the empty finder. The log said `Editor context: no X++ editor (content type Output)`.
+- Xora asked `IVsTextManager.GetActiveView` for the editor, which returns the last active *text view*.
+- Tool windows such as Output are text views too.
+- So whenever the Output pane was the last text view with focus (Xora's own Diagnostics command activates it), the X++ editor was not found.
+
+**Fix:** `EditorAccess.GetActiveSnapshot` reads the active document window's text view first (`IVsMonitorSelection` › `SEID_DocumentFrame` › `VsShellUtilities.GetTextView`). It falls back to the last active text view only when that is not X++. The log now says which view was used and what was skipped: `from=document window (skipped Output)`.
+
+**Verified (VS 2026 experimental instance, real data):** with the X++ file open, the caret in `CsAtrAttribSetLine.syncReferencePurchaseOrder` and the Xora window closed, Show in Xora opened that method's Impact (56 items, under 1 s). The log reported `from=document window`.
+
+**Not verified:** the exact focus state from the report (text focus inside the Output pane) could not be produced by automation. DTE's window list from PowerShell does not expose the Output window.
+
+---
+
+## 0l. Update 14: Impact replaces Dependencies (2026-11-11, 0.8.0)
+
+**What changed:**
+- **Tabs:** Impact · Flow · Relations · History. The Dependencies tab is gone. **Show in Xora**, `Xora.Show <path>` and every "focus" from the page now open Impact. The old map is still reachable for diagnostics (`Xora.Diagnostics map …`).
+- **Impact** answers "if I change this, what can be affected, and what do I retest?":
+  - **Targets:** a method, an element, or any named part: a field, field group, index, relation, data source, control, mapping or enum value. The left column lists the element's parts from its source file.
+  - **How it walks:** level by level up through recorded references:
+    - callers;
+    - code and metadata that use the part;
+    - fields typed by an EDT or enum (`Table/T/TableFieldString/F?ExtendedDataType`);
+    - EDTs that extend it;
+    - views and queries;
+    - derived classes.
+  - **Derived links:**
+    - Chain of Command: an `[ExtensionOf]` class with a method of the same name counts as the wrapped method.
+    - Event handlers: an attribute plus a `methodStr` on the same line counts as the method subscribed to.
+    - **Calls through a base class or interface:** recorded `MethodOverride` links, followed one hop at a time, up to the method callers actually use. Example: `PurchEditLines.pack` reaches `SysPackable.pack` and its callers. This is the case where Find References on the implementation finds nothing.
+  - **Kept out:**
+    - sibling overrides, and the `super()` calls of other overrides of a base method reached this way;
+    - security, labels and configuration keys.
+  - **Entry points:**
+    - menu items (`MenuItem*/X?Object`);
+    - forms, including the menu items that open them, and code in forms;
+    - data entities;
+    - services (`Service/S/ServiceOperation/op`);
+    - batch and SysOperation classes (base class `RunBaseBatch`, `SysOperationServiceController` or `SysOperationServiceBase`), plus the menu items that start them;
+    - reports and workflows;
+    - tests (test models, `TestCall`, or classes derived from `SysTestCase`).
+  - **"Why" chain:** every item records the item it was reached from, and the page shows the chain.
+  - **Limits:** 8 levels, 1,500 items, 250 dependents per item (entry points and custom code first). Notices say when a limit was hit.
+- **Flow:** a call to an interface or abstract method lists its possible implementations right after it (recorded `MethodOverride`, custom code first, at most 12). They are marked *implements X*, with a dashed border.
+
+**How (read-only):**
+- `XRefSql.Referencing`: every reference to a set of name ids (uses the `References_TargetId` index).
+- `XRefSql.NamesEndingWith`: every spelling of a part under an element.
+
+Both are parameterized SELECTs and are covered by the read-only statement test. `ImpactPaths` holds the path rules. They were verified on DYNAMICSXREFDB PU73:
+- fields: `/Tables/T/Fields/F` and `Table/T/TableField<Type>/F`;
+- field groups: `/Tables/T/TableFieldGroups/G` and `Table/T/TableFieldGroup/G`;
+- indexes: `/Tables/T/TableIndexs/I`;
+- controls: `/Forms/F/Controls/C` and `Form/F/FormDesign/…/<Type>Control/C`;
+- data sources: `/Forms/F/DataSources/DS` and `Form/F/FormDataSourceRoot/DS`;
+- enum values: `/Enums/E/EnumValues/V` and `Enum/E/EnumValue/V`.
+
+**Certain first, possible after:**
+- Recorded references (plus CoC and handlers) are followed to the end first.
+- Calls through a base or interface method are followed afterwards, with whatever the limits leave. They never push certain dependents out of the result.
+- Items reached only that way are marked *possible*, and their entry points are listed apart ("+N possible").
+- The final entry-point pass (batch classes, the menu items that start classes) runs even after the item limit is reached.
+
+**Verified:**
+- **Unit tests:** 267 (235 pass, 32 database tests skipped).
+- **DB integration tests:** 84 Impact, Flow and bridge tests pass against DYNAMICSXREFDB, run elevated. Results:
+  - `SalesFormLetter.run`: 62 certain entry points (40 menu items, 17 batch/SysOperation classes, 5 forms) and 559 possible, 6.8 s.
+  - Field `CustTable.CustGroup`: 247 entry points (167 forms, 24 data entities).
+  - Field group `CustTable.Classification`: the CustTable form.
+  - Control `CustTable.Credit_CreditMax`: the CredMan extension code that uses it.
+  - Index `CustTable.AccountIdx`: 70 entry points.
+  - Data source `CustCollectionsContact`: 17 items, including the `CredMan` form extension.
+  - `PurchEditLines.pack`: reaches `SysPackable.pack` and 21 callers through the interface.
+  - Flow under a call to `SysPackable.pack`: 6 implementations.
+- **Harness (headless Edge, real input):**
+  - Impact: 43/43 checks. Tabs, targets, entry groups, possible entry points, the why-chain, Open and call site, Show flow, Analyse impact of this, Custom only, Copy as list, keys ↑/↓/Enter/S/Backspace, light theme, 760 px width.
+  - History and Relations harness suites still pass.
+- **VS 2026 experimental instance, real data:** `Xora.Show` opened Impact for a field group, a control, an interface implementation and a method. The page reported its targets, items and why-chain, and Flow opened. That run was before the certain/possible split, so the split itself was verified by unit, integration and harness tests, not inside VS.
+
+**Not verified:** VS 2022 (compiles against the 17.x SDK as before), and a manual click-through by a person.
+
+---
+
 ## 0k. Update 13: diff views — changes only / whole code, side by side / inline (2026-11-10, 0.7.1)
 
 **What it does:**

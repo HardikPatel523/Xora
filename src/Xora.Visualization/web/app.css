@@ -643,3 +643,75 @@ table.diff.inline tr.add td.sign { color: var(--callee); }
 :root[data-theme="light"] table.diff.inline tr.add td.code, :root[data-theme="light"] table.diff.inline tr.add td.sign { background: rgba(19, 137, 123, 0.13); }
 /* The change reached with next/previous. */
 table.diff tr.current td.no:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+
+/* Impact: targets | affected items (shown instead of the map, like History) */
+.impact {
+  position: absolute;
+  top: 58px;
+  left: 12px;
+  right: 12px;
+  bottom: 34px;
+  z-index: 5;
+  display: grid;
+  grid-template-columns: minmax(200px, 260px) 1fr;
+  gap: 10px;
+}
+body:not(.mode-impact) .impact { display: none; }
+body.mode-impact #cy, body.mode-impact #cards, body.mode-impact .panel, body.mode-impact .legend,
+body.mode-impact .search, body.mode-impact #btn-fit, body.mode-impact #btn-center, body.mode-impact #btn-layout,
+body.mode-impact #btn-snapshot, body.mode-impact #btn-panel { display: none; }
+body.mode-impact .notices { top: auto; bottom: 44px; }
+.hist-list li.part.target { color: var(--accent); }
+.imp-head { gap: 8px; }
+.imp-head .line1 { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.imp-head .title { font: 600 14px var(--mono); color: var(--text); word-break: break-all; }
+.imp-head .k { font: 600 9.5px/15px var(--font); padding: 0 6px; border-radius: 4px; color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.imp-sum { display: flex; flex-wrap: wrap; gap: 6px; }
+.imp-sum .stat { padding: 3px 9px; border-radius: 7px; background: var(--surface-hover); font-size: 11px; color: var(--text-muted); }
+.imp-sum .stat b { font: 600 13px var(--font); color: var(--text); margin-right: 3px; }
+.imp-sum .stat.entry b { color: var(--callee); }
+.imp-sum .stat.custom b { color: var(--accent); }
+.imp-tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.imp-tools button { height: 24px; padding: 0 9px; font-size: 11px; }
+.imp-tools button.on { color: var(--accent); background: var(--accent-soft); border-color: var(--accent); }
+.imp-tools .grow { flex: 1; }
+.imp-body h4 { display: flex; align-items: center; gap: 6px; margin: 14px 0 4px; font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-faint); font-weight: 600; }
+.imp-body h4:first-child { margin-top: 4px; }
+.imp-body h4.toggle { cursor: pointer; }
+.imp-body h4.toggle:hover { color: var(--text-muted); }
+.imp-body h4 .chev { width: 12px; font-size: 11px; }
+.imp-body h4 .d { text-transform: none; letter-spacing: 0; font-weight: 400; }
+.imp-list { list-style: none; margin: 0; padding: 0; }
+.imp-list li.row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 2px 8px; padding: 4px 8px; border-radius: 6px; cursor: pointer; }
+.imp-list li.row:hover { background: var(--surface-hover); }
+.imp-list li.row.active { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
+.imp-list .ek { font: 600 9px/15px var(--font); padding: 0 5px; border-radius: 4px; color: var(--text-muted); box-shadow: inset 0 0 0 1px var(--border-strong); white-space: nowrap; }
+.imp-list .ek.entry { color: var(--callee); box-shadow: inset 0 0 0 1px var(--callee); }
+.imp-list .ek.test { color: var(--handler); box-shadow: inset 0 0 0 1px var(--handler); }
+.imp-list .nm { min-width: 0; font: 11.5px var(--mono); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.imp-list .nm .o { color: var(--text-muted); }
+.imp-list .meta { display: flex; align-items: center; gap: 6px; font-size: 10.5px; color: var(--text-faint); white-space: nowrap; }
+.imp-list .meta .derived { color: var(--coc); }
+.imp-list .meta .custom { color: var(--accent); }
+.imp-list .sub { grid-column: 2 / -1; font-size: 10.5px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.imp-why { grid-column: 1 / -1; margin: 4px 0 2px; padding: 8px 10px; border-radius: 8px; background: var(--surface-solid); border: 1px solid var(--border); cursor: default; user-select: text; }
+.imp-why ol { list-style: none; margin: 0 0 8px; padding: 0; }
+.imp-why li { display: flex; align-items: baseline; gap: 6px; padding: 1px 0; font-size: 11px; color: var(--text-muted); }
+.imp-why li .step { flex: none; width: 92px; text-align: right; color: var(--text-faint); }
+.imp-why li a { font: 11.5px var(--mono); color: var(--text); cursor: pointer; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.imp-why li a:hover { color: var(--accent); text-decoration: underline; }
+.imp-why li.target a { color: var(--accent); }
+.imp-why .note { margin: 0 0 8px; }
+.imp-why .buttons { display: flex; gap: 6px; flex-wrap: wrap; }
+.imp-why .buttons button { height: 24px; padding: 0 9px; font-size: 11px; }
+.imp-foot { margin-top: 16px; padding: 8px 10px; border-radius: 8px; background: var(--surface-hover); font-size: 11px; color: var(--text-muted); line-height: 1.5; }
+.imp-body .empty { padding: 30px 10px; text-align: center; color: var(--text-faint); }
+
+/* Flow: a possible implementation listed under a call to an interface or abstract method */
+.card.possible { border-left: 3px dashed var(--handler); }
+.card-badges .impl { color: var(--handler); }
+.imp-list .meta .poss, .imp-sum .poss { color: var(--override); }
+.imp-sum .poss { font-size: 10.5px; margin-left: 4px; }
+/* Flow opened from Impact: the chain from the affected method to the change */
+.card.onpath { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft), 0 2px 10px rgba(0, 0, 0, 0.16); }
+.card.onpath .card-head .name { color: var(--accent); }

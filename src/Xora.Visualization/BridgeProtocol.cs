@@ -43,6 +43,9 @@ namespace Xora.Visualization
         /// <summary>For <c>relationDetail</c>: the dependency end of the link (<see cref="Id"/> is the dependent end).</summary>
         public string TargetId { get; set; }
 
+        /// <summary>For <c>flowPath</c>: how each method is reached from the one before (Impact relations), one fewer than <see cref="Ids"/>.</summary>
+        public IReadOnlyList<string> Links { get; set; } = new string[0];
+
         /// <summary>History: a part key (method path, <c>Fields/AccountNum</c>, <c>Declaration</c>, …).</summary>
         public string Part { get; set; }
 
@@ -56,9 +59,9 @@ namespace Xora.Visualization
     /// <list type="bullet">
     /// <item>page → VS: ready, expand{id,dir,offset}, open{id,module?,line?,callTarget?}, focus{id,view?}, calls{id,instance},
     /// relations{ids}, relationDetail{id,target,requestId}, history{id,part?}, historyDiff{id,part,hash}, commitDetail{id,hash},
-    /// openCommit{id,hash}, search{query,requestId}, findMethod, log{text}</item>
+    /// openCommit{id,hash}, impact{id}, flowPath{ids,links?}, search{query,requestId}, findMethod, log{text}</item>
     /// <item>VS → page: theme, graph, fragment, structure, structureCalls, relationDetail, history, historyDiff, commitDetail,
-    /// searchResult, status, showFinder</item>
+    /// impact, searchResult, status, showFinder</item>
     /// </list>
     /// </summary>
     public static class BridgeProtocol
@@ -74,8 +77,14 @@ namespace Xora.Visualization
         private static readonly HashSet<string> Types = new HashSet<string>(StringComparer.Ordinal)
         {
             "ready", "expand", "open", "focus", "calls", "relations", "relationDetail", "history", "historyDiff", "commitDetail", "openCommit",
-            "search", "findMethod", "log",
+            "impact", "flowPath", "search", "findMethod", "log",
         };
+
+        /// <summary>Most methods accepted on a <c>flowPath</c> (Impact follows at most 12 levels, plus derived steps).</summary>
+        public const int MaxPathLength = 40;
+
+        private static readonly System.Text.RegularExpressions.Regex LinkName =
+            new System.Text.RegularExpressions.Regex("^[a-z][a-z ]{0,23}$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
         private static readonly System.Text.RegularExpressions.Regex PartKey =
             new System.Text.RegularExpressions.Regex(@"^[A-Za-z]{1,40}(/[A-Za-z0-9_@.\-]{1,128})?$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
@@ -241,6 +250,38 @@ namespace Xora.Visualization
                             error = "invalid hash";
                             return false;
                         }
+                    }
+
+                    break;
+
+                case "flowPath":
+                    // A chain of methods from Impact (top caller first) and how each is reached from the one before.
+                    if (!(data.TryGetValue("ids", out var rawPath) && rawPath is object[] pathList) || pathList.Length == 0 || pathList.Length > MaxPathLength ||
+                        !pathList.All(x => x is string s && ElementPath.TryParse(s, out var p) && p.IsMethod))
+                    {
+                        error = "invalid ids";
+                        return false;
+                    }
+
+                    message.Ids = pathList.Cast<string>().ToList();
+                    if (data.TryGetValue("links", out var rawLinks) && rawLinks != null)
+                    {
+                        if (!(rawLinks is object[] linkList) || linkList.Length > pathList.Length - 1 || !linkList.All(x => x is string s && LinkName.IsMatch(s)))
+                        {
+                            error = "invalid links";
+                            return false;
+                        }
+
+                        message.Links = linkList.Cast<string>().ToList();
+                    }
+
+                    break;
+
+                case "impact":
+                    // Target: a method, a field (/Tables/T/Fields/F), an enum value (/Enums/E/EnumValues/V) or an element.
+                    if (!ReadId(data, message, ref error))
+                    {
+                        return false;
                     }
 
                     break;

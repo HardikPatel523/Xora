@@ -8,8 +8,8 @@ namespace Xora.Vsix
 {
     /// <summary>
     /// Command wiring. <c>Xora.Show</c> and <c>Xora.Diagnostics</c> accept an argument, so they can be run from the
-    /// Command Window or automation, e.g. <c>Xora.Show /Classes/SalesFormLetter/Methods/run</c> or
-    /// <c>Xora.Show /Classes/SalesFormLetter flow</c>.
+    /// Command Window or automation, e.g. <c>Xora.Show /Classes/SalesFormLetter/Methods/run</c> (Impact),
+    /// <c>Xora.Show /Tables/CustTable/FieldGroups/AutoReport</c> or <c>Xora.Show /Classes/SalesFormLetter flow</c>.
     /// </summary>
     internal static class CommandHandlers
     {
@@ -17,7 +17,7 @@ namespace Xora.Vsix
         {
             ThreadHelper.ThrowIfNotOnUIThread();
             // Xora.Show [path ...] [flow]: no argument uses the X++ editor (method under the caret, otherwise the element);
-            // one path opens Dependencies (or Flow with "flow"); two or more paths open Relations.
+            // one path (method, element, field, field group, control, …) opens Impact (or Flow with "flow"); two or more paths open Relations.
             commands.AddCommand(Create(package, XoraIds.Show, args =>
             {
                 var parts = (args ?? string.Empty).Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
@@ -33,7 +33,7 @@ namespace Xora.Vsix
                     return package.Controller.ShowRelationsAsync(paths);
                 }
 
-                return flow ? package.Controller.ShowStructureMapAsync(paths[0]) : package.Controller.ShowMethodMapAsync(paths[0]);
+                return flow ? package.Controller.ShowStructureMapAsync(paths[0]) : package.Controller.ShowImpactAsync(paths[0]);
             }));
             commands.AddCommand(Create(package, XoraIds.ShowFromEditor, _ => package.Controller.ShowFromEditorAsync()));
 

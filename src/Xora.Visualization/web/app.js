@@ -1,4 +1,4 @@
-/* Xora — Dependencies and Flow views. Local only: no network access, no external resources. */
+/* Xora — Impact, Flow, Relations and History views. Local only: no network access, no external resources. */
 (() => {
   'use strict';
 
@@ -48,6 +48,7 @@
     panelOpen: true,
     searchRequest: 0,
     hist: null,
+    impact: null,
     diffView: (() => { try { return localStorage.getItem('xora.diffView') === 'whole' ? 'whole' : 'changes'; } catch (e) { return 'changes'; } })(),
     diffLayout: (() => { try { return localStorage.getItem('xora.diffLayout') === 'inline' ? 'inline' : 'split'; } catch (e) { return 'split'; } })(),
     relations: [],
@@ -672,6 +673,7 @@
       case 'history': loadHistory(msg); break;
       case 'historyDiff': renderHistoryDiff(msg); break;
       case 'commitDetail': renderCommitDetail(msg); break;
+      case 'impact': loadImpact(msg); break;
       case 'test': runTest(msg); break;
       default: break;
     }
@@ -721,12 +723,18 @@
     document.body.classList.toggle('mode-structure', mode === 'structure');
     document.body.classList.toggle('mode-relations', mode === 'relations');
     document.body.classList.toggle('mode-history', mode === 'history');
+    document.body.classList.toggle('mode-impact', mode === 'impact');
+    document.body.classList.toggle('mode-method', mode === 'method');
+    document.body.classList.toggle('mode-element', mode === 'element');
     $('tab-hist').classList.toggle('active', mode === 'history');
-    $('tab-deps').classList.toggle('active', mode === 'method' || mode === 'element');
+    $('tab-impact').classList.toggle('active', mode === 'impact');
+    if (mode === 'impact') hideHandles();
     $('tab-flow').classList.toggle('active', mode === 'structure');
     $('tab-rel').classList.toggle('active', mode === 'relations');
     $('relbar').hidden = mode !== 'relations';
     $('btn-layout').disabled = mode === 'structure' || mode === 'relations';
+    // Impact and History hide the canvas; coming back from them, the graph must re-measure it before fitting or panning.
+    cy.resize();
   }
 
   function loadGraph(msg) {
@@ -815,7 +823,11 @@
   function enterHistory() {
     if (state.mode === 'history') return;
     let id = null;
-    if (state.mode === 'structure') {
+    if (state.mode === 'impact') {
+      const s = state.impact;
+      const picked = s.selected && s.byId.get(s.selected);
+      id = picked && picked.kind === 'method' ? picked.id : s.target.includes('/Methods/') ? s.target : s.element;
+    } else if (state.mode === 'structure') {
       const m = state.meta.get(selectedId()) || state.meta.get(state.focus);
       id = m && m.path;
     } else if (state.mode === 'relations') {
@@ -1110,6 +1122,425 @@
     if (next && next.hash !== state.hist.hash) selectHistCommit(next.hash);
   }
 
+  // ---------- impact ----------
+  // Everything a change to a method, element, field, enum value or other part (field group, index, control, data source, …)
+  // can affect, followed upward to
+  // the entry points a tester can run. Every item names the item it was reached from, so "why" is answered on the page.
+  const ENTRY_ORDER = ['menuItem', 'form', 'entity', 'service', 'batch', 'report', 'workflow', 'test'];
+  const ENTRY_TEXT = {
+    menuItem: 'Menu items', form: 'Forms', entity: 'Data entities', service: 'Services', batch: 'Batch & SysOperation',
+    report: 'Reports', workflow: 'Workflows', test: 'Tests',
+  };
+  const ENTRY_BADGE = {
+    menuItem: 'menu item', form: 'form', entity: 'entity', service: 'service', batch: 'batch', report: 'report', workflow: 'workflow', test: 'test',
+  };
+  const KIND_BADGE = { method: 'method', field: 'field', enumValue: 'enum value', element: 'element', part: 'part' };
+  /** How an item relates to the one it was reached from, read from the item's side ("called by X"). */
+  const STEP_TEXT = {
+    calls: 'called by', uses: 'used by', attribute: 'attribute on', 'field type': 'type of field', extends: 'extended by',
+    implements: 'implemented by', declares: 'declared in', 'data source': 'data source of', 'menu item': 'on menu item',
+    'service operation': 'service', 'wrapped by': 'wrapped method', triggers: 'runs on', handles: 'handled by',
+    contains: 'in', starts: 'started by', class: 'in class', test: 'tested by', dispatch: 'called through', overrides: 'overridden by',
+  };
+  /** The same relation read from the item towards the one it was reached from ("calls X"). */
+  const ROW_TEXT = {
+    calls: 'calls', uses: 'uses', attribute: 'has attribute', 'field type': 'typed by', extends: 'extends', implements: 'implements',
+    declares: 'declares', 'data source': 'uses', 'menu item': 'points to', 'service operation': 'exposes', 'wrapped by': 'wrapped by',
+    triggers: 'triggers handler', handles: 'handles', contains: 'contains', starts: 'starts', class: 'contains', test: 'tests',
+    dispatch: 'may dispatch to', overrides: 'overrides',
+  };
+  const TARGET_CATEGORY = {
+    Methods: 'Methods', Fields: 'Fields', FieldGroups: 'Field groups', Indexes: 'Indexes', Relations: 'Relations', DeleteActions: 'Delete actions',
+    Mappings: 'Mappings', DataSources: 'Data sources', Controls: 'Controls', EnumValues: 'Enum values', StateMachines: 'State machines',
+  };
+
+  /** Groups open by default when small; the user's choice (key / -key) wins. */
+  const impactExpanded = (key, count, limit) => (state.impact.open.has(key) ? true : state.impact.open.has('-' + key) ? false : count <= limit);
+
+  const impactName = (x) => (!x ? '' : x.kind === 'element' ? x.label : `${x.owner}.${x.label}`);
+
+  /** Opens Impact for what is being looked at: the selected method or element, otherwise the focus. */
+  function enterImpact(id) {
+    if (!id) {
+      if (state.mode === 'impact') return;
+      if (state.mode === 'history') id = state.hist && (state.hist.part && state.hist.part.includes('/Methods/') ? state.hist.part : state.hist.element);
+      else if (state.mode === 'structure') {
+        const m = state.meta.get(selectedId()) || state.meta.get(state.focus);
+        id = m && m.path;
+      } else {
+        const m = state.meta.get(selectedId());
+        id = (m && (m.kind === 'method' || m.kind === 'element') && !m.id.startsWith('/Xora/') ? m.id : null) || state.focus;
+      }
+    }
+
+    if (!id) {
+      openFinder('Search for a method, table, EDT or other element to see what a change to it can affect.');
+      return;
+    }
+
+    send({ type: 'impact', id });
+  }
+
+  function loadImpact(msg) {
+    closeFinder();
+    $('progress').hidden = true;
+    $('state-empty').hidden = true;
+    $('state-error').hidden = true;
+    const items = msg.items || [];
+    const previous = state.impact;
+    state.impact = {
+      msg, items, target: msg.target, element: msg.element || elementOf(msg.target) || msg.target,
+      byId: new Map(items.map((i) => [i.id, i])),
+      targets: msg.targets || [],
+      filter: '',
+      customOnly: !!(previous && previous.customOnly),
+      selected: null,
+      open: new Set(),
+    };
+    $('imp-filter').value = '';
+    // Impact is a view with its own address (the target): record the view being left for Back, like a map.
+    if (!msg.error) {
+      if (state.focusPath && state.mode !== 'relations' && !state.goingBack &&
+        (state.focusPath !== msg.target || state.mode !== 'impact')) {
+        state.history.push({ id: state.focusPath, view: state.mode === 'structure' ? 'structure' : null });
+      }
+
+      state.goingBack = false;
+      state.focusPath = msg.target;
+      state.lastRequested = msg.target;
+      state.lastView = null;
+    }
+
+    setMode('impact');
+    $('btn-back').disabled = state.history.length === 0;
+    $('crumb-title').textContent = msg.error ? 'Impact' : `${msg.targetKind === 'element' ? msg.label : `${msg.owner}.${msg.label}`} · impact`;
+    renderNotices(msg.notices);
+    const entries = items.filter((i) => i.entry).length;
+    $('statusline').textContent = msg.error ? '' : [`${items.length} affected`, `${entries} entry point${entries === 1 ? '' : 's'}`, msg.depth ? `${msg.depth} level${msg.depth === 1 ? '' : 's'}` : '',
+      msg.elapsedMs ? `${msg.elapsedMs} ms` : '', msg.source, 'static references (read-only)'].filter(Boolean).join('  ·  ');
+    renderImpactTargets();
+    renderImpact();
+  }
+
+  function renderImpactTargets() {
+    const s = state.impact;
+    const q = s.filter.toLowerCase();
+    const elementLabel = (s.element || '').split('/').pop();
+    let html = `<li class="part all${s.target === s.element ? ' active' : ''}" data-id="${esc(s.element)}" title="${esc(s.element)}"><span class="nm">Whole element · ${esc(elementLabel)}</span></li>`;
+    const groups = new Map();
+    for (const t of s.targets) {
+      if (q && !t.name.toLowerCase().includes(q)) continue;
+      if (!groups.has(t.category)) groups.set(t.category, []);
+      groups.get(t.category).push(t);
+    }
+
+    for (const [category, list] of groups) {
+      html += `<li class="cat">${esc(TARGET_CATEGORY[category] || category)} · ${list.length}</li>`;
+      html += list.map((t) => `<li class="part${t.id === s.target ? ' active' : ''}" data-id="${esc(t.id)}" title="${esc(t.id)}"><span class="nm">${esc(t.name)}</span></li>`).join('');
+    }
+
+    if (!s.targets.length) {
+      html += '<li class="cat">Methods, fields and enum values appear here when the element\'s source file is found.</li>';
+    }
+
+    $('imp-targets').innerHTML = html;
+    const active = $('imp-targets').querySelector('li.active');
+    if (active) active.scrollIntoView({ block: 'nearest' });
+  }
+
+  /** Items shown with the current filter (custom only). */
+  const impactVisible = () => {
+    const s = state.impact;
+    return s.customOnly ? s.items.filter((i) => i.custom) : s.items;
+  };
+
+  function renderImpact() {
+    const s = state.impact;
+    const msg = s.msg;
+    const kind = msg.partType || KIND_BADGE[msg.targetKind] || 'element';
+    if (msg.error) {
+      $('imp-head').innerHTML = '';
+      $('imp-body').innerHTML = `<div class="empty">${esc(msg.error)}</div>`;
+      return;
+    }
+
+    const visible = impactVisible();
+    // Entry points reached only through a base-class or interface call are possible, not certain: listed apart.
+    const entries = visible.filter((i) => i.entry && !i.possible);
+    const possibleEntries = visible.filter((i) => i.entry && i.possible);
+    const custom = s.items.filter((i) => i.custom).length;
+    const allPossible = s.items.filter((i) => i.entry && i.possible).length;
+    $('imp-head').innerHTML = `
+      <div class="line1"><span class="k">${esc(kind)}</span><span class="title">${esc(msg.targetKind === 'element' ? msg.label : `${msg.owner}.${msg.label}`)}</span>
+        ${msg.targetKind === 'element' ? `<span class="hist-title">${esc(msg.owner)}</span>` : ''}</div>
+      <div class="imp-sum">
+        <span class="stat"><b>${s.items.length}${msg.truncated ? '+' : ''}</b>affected</span>
+        <span class="stat entry"><b>${s.items.filter((i) => i.entry && !i.possible).length}</b>entry points${allPossible ? ` <span class="poss" title="Reached only through a call to a base-class or interface method">+${allPossible} possible</span>` : ''}</span>
+        <span class="stat custom"><b>${custom}</b>in custom models</span>
+        <span class="stat"><b>${msg.depth || 0}${msg.depthLimited ? '+' : ''}</b>${msg.depth === 1 && !msg.depthLimited ? 'level' : 'levels'}</span>
+      </div>
+      <div class="imp-tools">
+        <button data-imp="custom" class="${s.customOnly ? 'on' : ''}" title="Show only items in custom models (U)">Custom only</button>
+        <button data-imp="copy" title="Copy the entry points and affected items as a list (for a test plan or pull request)">Copy as list</button>
+        <span class="grow"></span>
+        <button data-imp="flow" title="Open the Flow of the target (S)">Show flow</button>
+      </div>`;
+
+    if (!msg.found) {
+      $('imp-body').innerHTML = `<div class="empty">${esc(((msg.notices || [])[0] || {}).text || 'Not found in the cross-reference database.')}</div>`;
+      return;
+    }
+
+    if (!visible.length) {
+      $('imp-body').innerHTML = `<div class="empty">${s.items.length ? 'Nothing in custom models is affected.' : 'Nothing references this in the cross-reference database.'}</div>${impactFoot()}`;
+      return;
+    }
+
+    let html = `<h4>Entry points to retest · ${entries.length}</h4>`;
+    if (!entries.length) html += '<div class="empty">No entry point was reached (see the affected items below).</div>';
+    for (const key of ENTRY_ORDER) {
+      const list = entries.filter((i) => i.entry === key);
+      if (!list.length) continue;
+      const open = impactExpanded('e:' + key, list.length, 12);
+      html += `<h4 class="toggle" data-group="e:${key}" data-open="${open ? 1 : 0}"><span class="chev">${open ? '▾' : '▸'}</span>${esc(ENTRY_TEXT[key])} · ${list.length}</h4>`;
+      if (open) html += `<ul class="imp-list">${list.map((i) => impactRow(i, 'e')).join('')}</ul>`;
+    }
+
+    if (possibleEntries.length) {
+      const open = impactExpanded('e:possible', possibleEntries.length, 0);
+      html += `<h4 class="toggle" data-group="e:possible" data-open="${open ? 1 : 0}"><span class="chev">${open ? '▾' : '▸'}</span>Possible entry points · ${possibleEntries.length}
+        <span class="d">— reached only through a call to a base-class or interface method; affected if that call runs on this class at runtime</span></h4>`;
+      if (open) html += `<ul class="imp-list">${possibleEntries.map((i) => impactRow(i, 'e')).join('')}</ul>`;
+    }
+
+    const levels = new Map();
+    for (const i of visible) {
+      if (!levels.has(i.depth)) levels.set(i.depth, []);
+      levels.get(i.depth).push(i);
+    }
+
+    html += `<h4>All affected · ${visible.length} by level</h4>`;
+    for (const [depth, list] of [...levels].sort((a, b) => a[0] - b[0])) {
+      const key = 'l:' + depth;
+      const expanded = impactExpanded(key, list.length, 40);
+      html += `<h4 class="toggle" data-group="${key}" data-open="${expanded ? 1 : 0}"><span class="chev">${expanded ? '▾' : '▸'}</span>Level ${depth} · ${list.length}
+        <span class="d">${depth === 1 ? '— use the target directly' : ''}</span></h4>`;
+      if (expanded) html += `<ul class="imp-list">${list.map((i) => impactRow(i, 'l')).join('')}</ul>`;
+    }
+
+    $('imp-body').innerHTML = html + impactFoot();
+  }
+
+  const impactFoot = () => `<div class="imp-foot">Static analysis of the cross-reference database at the last build: what <i>can</i> be affected, not what will change at runtime.
+    Dynamic calls (reflection, SysExtension, SysOperation services started by their controller, framework callbacks) are not visible.
+    Chain of Command and event-handler links are derived from attributes. Security, labels and configuration keys are left out.</div>`;
+
+  /** One item row; an item listed twice (entry point and level) expands only where it was selected (sec e / l). */
+  function impactRow(i, sec) {
+    const s = state.impact;
+    const via = i.via === s.target ? { kind: s.msg.targetKind, label: s.msg.label, owner: s.msg.owner } : s.byId.get(i.via);
+    const badge = i.entry ? `<span class="ek entry${i.entry === 'test' ? ' test' : ''}">${esc(ENTRY_BADGE[i.entry])}</span>` : `<span class="ek">${esc(KIND_BADGE[i.kind] || i.kind)}</span>`;
+    const name = i.kind === 'element' ? `${esc(i.label)} <span class="o">${esc(i.owner)}</span>` : `<span class="o">${esc(i.owner)}.</span>${esc(i.label)}`;
+    const sub = [
+      `${esc(ROW_TEXT[i.rel] || i.rel)} ${esc(impactName(via))}`,
+      i.detail ? esc(i.detail) : '',
+      i.entryNote ? esc(i.entryNote) : '',
+    ].filter(Boolean).join(' · ');
+    const meta = [
+      i.possible ? '<span class="poss" title="Reached only through a call to a base-class or interface method: affected if that call runs on this class at runtime">possible</span>'
+        : i.conf === 'derived' ? '<span class="derived" title="Derived from attributes (Chain of Command, event handler, framework), not a recorded call">derived</span>' : '',
+      i.more ? `<span title="Dependents not listed (limit per item)">+${i.more} not listed</span>` : '',
+      i.module ? `<span class="${i.custom ? 'custom' : ''}">${esc(i.module)}</span>` : '',
+    ].filter(Boolean).join('');
+    const active = s.selected === i.id && s.selectedSec === sec;
+    const why = active ? impactWhy(i) : '';
+    return `<li class="row${active ? ' active' : ''}" data-id="${esc(i.id)}" data-sec="${sec}">${badge}<span class="nm">${name}</span><span class="meta">${meta}</span><span class="sub">${sub}</span>${why}</li>`;
+  }
+
+  /** The chain from the target to the item, with the actions for it. */
+  function impactWhy(i) {
+    const s = state.impact;
+    const chain = [];
+    for (let x = i, guard = 0; x && guard < 40; x = s.byId.get(x.via), guard++) chain.unshift(x);
+    const target = { id: s.target, kind: s.msg.targetKind, label: s.msg.label, owner: s.msg.owner };
+    const steps = [`<li class="target"><span class="step">change to</span><a data-go="${esc(target.id)}">${esc(impactName(target))}</a></li>`]
+      .concat(chain.map((x) => `<li><span class="step">${esc(STEP_TEXT[x.rel] || x.rel)}</span><a data-go="${esc(x.id)}" title="${esc(x.id)}">${esc(impactName(x))}</a>${x.line ? `<span>line ${x.line}</span>` : ''}</li>`));
+    const canFlow = i.kind === 'method' || (i.kind === 'element' && CODE_KINDS.has(i.elementKind));
+    return `<div class="imp-why">
+      <ol>${steps.join('')}</ol>
+      ${i.note ? `<div class="note derived">${esc(i.note)}</div>` : ''}
+      <div class="buttons">
+        <button data-act="open" title="Open the source (Enter)">Open</button>
+        ${canFlow ? '<button data-act="flow" title="Open its Flow: its code and the methods it calls">Show flow</button>' : ''}
+        <button data-act="impact" title="Analyse what a change to this item can affect">Analyse impact of this</button>
+        <button data-act="copy" title="Copy the path">Copy path</button>
+      </div></div>`;
+  }
+
+  /**
+   * Show flow for an item: the chain from it down to the target, as one Flow with every step expanded. The chain is the
+   * run of methods from the item (or the first method below it, e.g. a form's init) towards the target; each step says
+   * how the next method is reached (calls, dispatch, wrapped by, triggers). Without a chain the item's own Flow opens.
+   */
+  function showImpactFlow(i) {
+    const s = state.impact;
+    const target = { id: s.target, kind: s.msg.targetKind };
+    const chain = [];
+    for (let x = i, guard = 0; x && guard < 60; guard++) {
+      chain.push(x);
+      if (x.via === s.target) {
+        chain.push(target);
+        break;
+      }
+
+      x = s.byId.get(x.via);
+    }
+
+    const start = chain.findIndex((x) => x.kind === 'method');
+    const ids = [];
+    const links = [];
+    for (let k = start; k >= 0 && k < chain.length && chain[k].kind === 'method' && ids.length < 40; k++) {
+      if (ids.length) links.push(chain[k - 1].rel || 'calls');
+      ids.push(chain[k].id);
+    }
+
+    if (ids.length >= 2) send({ type: 'flowPath', ids, links });
+    else send({ type: 'focus', id: i.kind === 'method' ? i.id : '/' + i.id.split('/').slice(1, 3).join('/'), view: 'structure' });
+  }
+
+  function selectImpactItem(id, toggle, sec) {
+    const s = state.impact;
+    const item = id && s.byId.get(id);
+    sec = sec || (item && item.entry ? 'e' : 'l');
+    const same = s.selected === id && s.selectedSec === sec;
+    s.selected = toggle && same ? null : id;
+    s.selectedSec = sec;
+    if (s.selected && item) {
+      // A selected item is always visible: open its group.
+      const group = sec === 'e' ? 'e:' + item.entry : 'l:' + item.depth;
+      s.open.delete('-' + group);
+      s.open.add(group);
+    }
+    renderImpact();
+    const row = $('imp-body').querySelector('li.row.active');
+    if (row) row.scrollIntoView({ block: 'nearest' });
+  }
+
+  /** Opens an item's source: a method at the line where it uses the item it was reached from. */
+  function openImpactItem(id) {
+    const s = state.impact;
+    const i = s.byId.get(id);
+    if (!i) {
+      send({ type: 'open', id: id.includes('/Methods/') ? id : '/' + id.split('/').slice(1, 3).join('/') });
+      return;
+    }
+
+    if (i.kind === 'method') {
+      const via = s.byId.get(i.via) || { kind: s.msg.targetKind, label: s.msg.label };
+      const callTarget = /^[A-Za-z0-9_]+$/.test(via.label || '') ? via.label : undefined;
+      send({ type: 'open', id: i.id, module: i.module || undefined, line: i.line > 0 ? i.line : undefined, callTarget });
+    } else {
+      send({ type: 'open', id: '/' + i.id.split('/').slice(1, 3).join('/'), module: i.module || undefined });
+    }
+  }
+
+  function moveImpact(delta) {
+    const rows = [...$('imp-body').querySelectorAll('li.row')];
+    if (!rows.length) return;
+    const index = rows.findIndex((r) => r.classList.contains('active'));
+    const next = rows[Math.max(0, Math.min(rows.length - 1, index < 0 ? 0 : index + delta))];
+    if (next) selectImpactItem(next.dataset.id, false, next.dataset.sec);
+  }
+
+  /** Plain-text list for a test plan or pull request. */
+  function copyImpact() {
+    const s = state.impact;
+    const msg = s.msg;
+    const visible = impactVisible();
+    const lines = [`Impact of ${msg.targetKind === 'element' ? `${msg.label} (${msg.owner})` : `${msg.owner}.${msg.label} (${msg.partType || KIND_BADGE[msg.targetKind]})`}`,
+      `${visible.length}${msg.truncated ? '+' : ''} affected${s.customOnly ? ' in custom models' : ''}, ${visible.filter((i) => i.entry).length} entry points. Static references from the cross-reference database; dynamic calls are not included.`, ''];
+    lines.push('Entry points to retest');
+    for (const key of ENTRY_ORDER) {
+      const list = visible.filter((i) => i.entry === key && !i.possible);
+      if (!list.length) continue;
+      lines.push(`${ENTRY_TEXT[key]} (${list.length})`);
+      for (const i of list) lines.push(`- ${impactName(i)}${i.entryNote ? ` (${i.entryNote})` : ''}${i.module ? ` [${i.module}]` : ''}`);
+    }
+
+    const possible = visible.filter((i) => i.entry && i.possible);
+    if (possible.length) {
+      lines.push('', `Possible entry points, through a base-class or interface call (${possible.length})`);
+      for (const i of possible) lines.push(`- ${impactName(i)} (${ENTRY_BADGE[i.entry]})${i.module ? ` [${i.module}]` : ''}`);
+    }
+
+    lines.push('', 'Affected code');
+    for (const i of visible.filter((x) => !x.entry && x.kind === 'method')) {
+      lines.push(`- L${i.depth} ${impactName(i)}${i.module ? ` [${i.module}]` : ''}`);
+    }
+
+    copyText(lines.join('\r\n'), `Copied ${visible.length} affected items`);
+  }
+
+  /** Opens the Flow of the target: a method opens its element with the method expanded; other targets open their element. */
+  function leaveImpact() {
+    const s = state.impact;
+    send({ type: 'focus', id: s.target.includes('/Methods/') ? s.target : s.element, view: 'structure' });
+  }
+
+  $('imp-targets').addEventListener('click', (e) => {
+    const li = e.target.closest('li.part');
+    if (li && li.dataset.id && li.dataset.id !== state.impact.target) enterImpact(li.dataset.id);
+  });
+  $('imp-filter').addEventListener('input', () => {
+    state.impact.filter = $('imp-filter').value.trim();
+    renderImpactTargets();
+  });
+  $('imp-head').addEventListener('click', (e) => {
+    const button = e.target.closest('button[data-imp]');
+    if (!button) return;
+    if (button.dataset.imp === 'custom') {
+      state.impact.customOnly = !state.impact.customOnly;
+      renderImpact();
+    } else if (button.dataset.imp === 'copy') copyImpact();
+    else if (button.dataset.imp === 'flow') leaveImpact('structure');
+  });
+  $('imp-body').addEventListener('click', (e) => {
+    const s = state.impact;
+    const group = e.target.closest('h4.toggle');
+    if (group) {
+      const key = group.dataset.group;
+      s.open.delete(key);
+      s.open.delete('-' + key);
+      s.open.add(group.dataset.open === '1' ? '-' + key : key);
+      renderImpact();
+      return;
+    }
+
+    const go = e.target.closest('a[data-go]');
+    if (go) {
+      openImpactItem(go.dataset.go);
+      return;
+    }
+
+    const act = e.target.closest('button[data-act]');
+    if (act && s.selected) {
+      const i = s.byId.get(s.selected);
+      if (act.dataset.act === 'open') openImpactItem(s.selected);
+      else if (act.dataset.act === 'flow') showImpactFlow(i);
+      else if (act.dataset.act === 'impact') enterImpact(i.id);
+      else if (act.dataset.act === 'copy') copyText(i.id, 'Copied the path');
+      return;
+    }
+
+    if (e.target.closest('.imp-why')) return;
+    const row = e.target.closest('li.row');
+    if (row) selectImpactItem(row.dataset.id, true, row.dataset.sec);
+  });
+  $('imp-body').addEventListener('dblclick', (e) => {
+    const row = e.target.closest('li.row');
+    if (row && !e.target.closest('.imp-why')) openImpactItem(row.dataset.id);
+  });
+
   // ---------- relations ----------
   // The components are element ids (/Tables/CustTable). The map shows direct links between them and in-between elements
   // that connect two or more of them; a line's references load on demand into the panel.
@@ -1118,6 +1549,7 @@
   function enterRelations() {
     if (state.mode === 'relations') return;
     if (state.mode === 'history') state.relations = [...new Set([state.hist.element, ...state.relations])].slice(0, 20);
+    if (state.mode === 'impact') state.relations = [...new Set([state.impact.element, ...state.relations])].slice(0, 20);
     if (!state.relations.length) {
       const seed = state.mode === 'structure' ? (state.meta.get(state.focus) || {}).path : state.focus;
       const element = seed && (elementOf(seed) || seed);
@@ -1339,7 +1771,7 @@
       <div class="section"><div class="actions">
         <button class="primary wide" data-action="open">${m.elementKind === 'Class' ? 'Open source' : 'Open designer'}</button>
         ${component ? `<button class="wide" data-action="relremove">Remove from components</button>` : `<button class="wide" data-action="reladd">Add to components</button>`}
-        <button data-action="focus">Dependencies</button>
+        <button data-action="focus">Impact</button>
         ${CODE_KINDS.has(m.elementKind) ? `<button data-action="structure" data-target="${esc(m.id)}">Flow</button>` : ''}
       </div></div>
       ${links ? `<div class="section"><div class="section-title">Links · click for references</div>${links}</div>` : ''}
@@ -1373,11 +1805,44 @@
     state.focus = root.id;
     $('crumb-title').textContent = msg.selected ? msg.selected.split('/').slice(-3).filter((s, i) => i !== 1).join('.') : root.label;
 
-    runLayout({ animate: false });
+    // A path from Impact: follow it card by card from the root, mark it, and select its last card.
+    const pathCards = [];
+    for (let parent = root, k = 0; msg.path && k < msg.path.length; k++) {
+      const card = [...state.meta.values()].find((m) => m.from === parent.id && m.path === msg.path[k]);
+      if (!card) break;
+      card.onPath = true;
+      const el = cardEls.get(card.id);
+      if (el) el.classList.add('onpath');
+      pathCards.push(card);
+      parent = card;
+    }
+
+    if (pathCards.length > 1) {
+      const first = pathCards[0];
+      const last = pathCards[pathCards.length - 1];
+      $('crumb-title').textContent = `${first.owner}.${first.label} → ${last.owner}.${last.label}`;
+    }
+
+    const selected = pathCards.length > 1 ? pathCards[pathCards.length - 1]
+      : msg.selected && [...state.meta.values()].find((m) => m.from === root.id && m.path === msg.selected);
+    // The path is fitted once the layout has placed the cards; a long path stays readable (not below 45 %) and ends on its last card.
+    runLayout({
+      animate: false,
+      after: pathCards.length > 1 ? () => {
+        cy.fit(cy.collection(pathCards.map((m) => cy.getElementById(m.id))), 60);
+        if (cy.zoom() < 0.45) {
+          const p = cy.getElementById(selected.id).position();
+          cy.zoom(0.45);
+          cy.pan({ x: cy.width() * 0.62 - p.x * 0.45, y: cy.height() * 0.5 - p.y * 0.45 });
+        }
+
+        syncCards();
+        updateHandles();
+      } : null,
+    });
     cy.$(':selected').unselect();
-    const selected = msg.selected && [...state.meta.values()].find((m) => m.from === root.id && m.path === msg.selected);
     if (selected) cy.getElementById(selected.id).select();
-    fitStructure(selected || root);
+    if (pathCards.length <= 1) fitStructure(selected || root);
     syncCards();
     renderNotices(msg.notices);
     renderStatus();
@@ -1413,6 +1878,8 @@
       line: n.line || 0,
       refs: n.refs || 0,
       note: n.note,
+      implements: n.implements || null,
+      link: n.link || null,
       total: n.total || 0,
       depth: parent ? parent.depth + 1 : 0,
       from: parent ? parent.id : null,
@@ -1579,7 +2046,7 @@
   function renderCard(m) {
     const el = document.createElement('div');
     el.className = m.instance
-      ? 'card ' + (m.kind === 'element' ? 'root' : m.depth >= 2 ? 'call' : 'member') + (m.open ? ' open' : '')
+      ? 'card ' + (m.kind === 'element' ? 'root' : m.depth >= 2 ? 'call' : 'member') + (m.open ? ' open' : '') + (m.implements ? ' possible' : '')
       : `card dep rel-${m.rel}${m.kind === 'element' ? ' el' : ''}${m.rel === 'focus' ? ' root' : ''}`;
     el.style.width = m.w + 'px';
     el.style.height = m.h + 'px';
@@ -1631,7 +2098,10 @@
 
   function cardHtml(m) {
     const badges = [];
-    if (m.line > 0) badges.push(`<span title="First call in the parent method">line ${m.line}</span>`);
+    const parentCard = m.from && state.meta.get(m.from);
+    if (m.implements) badges.push(`<span class="impl" title="${esc(m.note || 'Possible implementation')}">implements ${esc(m.implements.split('/').slice(-3, -2)[0] || '')}</span>`);
+    else if (m.link) badges.push(`<span class="impl" title="${esc(m.note || '')}">${esc(m.link)} ${esc(parentCard ? parentCard.label : '')}</span>`);
+    else if (m.line > 0) badges.push(`<span title="First call in the parent method">line ${m.line}</span>`);
     if (m.kind === 'element') badges.push(`<span>${state.counters.methods ?? 0} methods</span>`);
     else if (m.recursive) badges.push('<span class="warn">recursive</span>');
     else if (m.calls > 0) badges.push(`<span class="calls">${m.calls} call${m.calls === 1 ? '' : 's'}</span>`);
@@ -1781,7 +2251,8 @@
       !isRoot ? ['Calls', m.calls < 0 ? 'unknown (not in cross-reference)' : String(m.calls)] : null,
       m.hasSource ? ['Lines', String(m.codeLines)] : null,
       parent && parent.kind === 'method' ? ['Called from', `${parent.owner}.${parent.label}${m.line > 0 ? `, line ${m.line}` : ''}${m.refs > 1 ? ` (${m.refs}×)` : ''}`] : null,
-      m.loadedDown && m.total > 0 ? ['Shown', `${[...state.meta.values()].filter((x) => x.from === m.id).length} of ${m.total} calls`] : null,
+      m.implements ? ['Implements', m.implements.split('/').slice(-3).filter((x) => x !== 'Methods').join('.')] : null,
+      m.loadedDown && m.total > 0 ? ['Shown', `${[...state.meta.values()].filter((x) => x.from === m.id && !x.implements).length} of ${m.total} calls`] : null,
     ].filter(Boolean);
     return `
       <div class="rel-tag ${isRoot ? 'focus' : m.depth >= 2 ? 'callee' : 'caller'}"><i></i>${isRoot ? 'Element' : m.depth >= 2 ? 'Call' : 'Method'}</div>
@@ -1793,8 +2264,8 @@
         ${m.code.length ? `<button data-action="code">${m.open ? 'Hide code' : 'Show code'}</button><button data-action="copycode" title="Copy the method's code to the clipboard">Copy code</button>` : ''}
         ${down && down !== 'busy' ? `<button class="wide" data-action="down">${down === 'collapse' ? 'Hide calls' : 'Show calls'}</button>` : ''}
         ${parent && parent.kind === 'method' && m.line > 0 ? `<button class="wide" data-action="callsite">Open call site · line ${m.line}</button>` : ''}
-        ${isRoot ? '' : `<button data-action="methodmap" data-target="${esc(m.path)}">Dependencies</button>`}
-        ${element ? `<button class="wide" data-action="element" data-target="${esc(element)}">Dependencies · ${esc(element.split('/')[2])}</button>` : ''}
+        ${isRoot ? '' : `<button data-action="methodmap" data-target="${esc(m.path)}">Impact</button>`}
+        ${element ? `<button class="wide" data-action="element" data-target="${esc(element)}">Impact · ${esc(element.split('/')[2])}</button>` : ''}
         ${!isRoot && m.depth >= 2 && element && element !== (state.meta.get(state.focus) || {}).path ? `<button class="wide" data-action="structure" data-target="${esc(m.path)}">Flow · ${esc(element.split("/")[2])}</button>` : ''}
       </div></div>
       ${signature ? `<div class="section"><div class="section-title">${isRoot ? 'Declaration' : 'Signature'}</div><div class="path signature">${highlightXpp(signature)}</div></div>` : ''}
@@ -1803,7 +2274,7 @@
       <div class="section">
         <div class="section-title">${isRoot ? 'Element' : 'Cross-reference path'}</div>
         <div class="path">${esc(m.path)}</div>
-        ${isRoot ? '<div class="note">Methods are listed A–Z; click a card for its signature and code (from the element files). The › handle shows the methods it calls, in the order of their first call site, as recorded in the cross-reference database at the last build. Dynamic calls (callObject, SysExtension, delegates, menu items, methods called by name), Chain of Command wrappers and event handlers are not shown here; see the Dependencies tab for CoC, handlers and overrides.</div>' : ''}
+        ${isRoot ? '<div class="note">Methods are listed A–Z; click a card for its signature and code (from the element files). The › handle shows the methods it calls, in the order of their first call site, as recorded in the cross-reference database at the last build. Dynamic calls (callObject, SysExtension, delegates, menu items, methods called by name), Chain of Command wrappers and event handlers are not shown here; see the Impact tab. A call to an interface or abstract method lists its possible implementations right after it.</div>' : ''}
       </div>`;
   }
 
@@ -2125,7 +2596,9 @@
 
   function cardBadges(m, c) {
     const list = [];
-    if (m.line > 0) list.push({ text: `line ${m.line}`, color: c.muted });
+    if (m.implements) list.push({ text: 'implements ' + (m.implements.split('/').slice(-3, -2)[0] || ''), color: c.muted });
+    else if (m.link) list.push({ text: m.link + ' ' + ((state.meta.get(m.from) || {}).label || ''), color: c.muted });
+    else if (m.line > 0) list.push({ text: `line ${m.line}`, color: c.muted });
     if (m.kind === 'element') list.push({ text: `${state.counters.methods ?? 0} methods`, color: c.muted });
     else if (m.recursive) list.push({ text: 'recursive', color: c.warning });
     else if (m.calls > 0) list.push({ text: `${m.calls} call${m.calls === 1 ? '' : 's'}`, color: c.callee });
@@ -2528,7 +3001,7 @@
           ${isFocus ? '' : '<button class="wide" data-action="focus">Focus map here</button>'}
           ${up && up !== 'busy' ? `<button data-action="up">${up === 'collapse' ? 'Hide callers' : 'Show callers'}</button>` : ''}
           ${down && down !== 'busy' ? `<button data-action="down">${down === 'collapse' ? 'Hide calls' : 'Show calls'}</button>` : ''}
-          ${ownerElement ? `<button class="wide" data-action="element" data-target="${esc(ownerElement)}">Dependencies · ${esc(ownerElement.split("/")[2])}</button>` : ''}
+          ${ownerElement ? `<button class="wide" data-action="element" data-target="${esc(ownerElement)}">Impact · ${esc(ownerElement.split("/")[2])}</button>` : ''}
           <button class="wide" data-action="structure" data-target="${esc(m.id)}">Flow</button>
         </div>
       </div>
@@ -2585,7 +3058,7 @@
       <div class="chips">${chips}</div>
       <div class="section"><div class="actions">
         <button class="primary wide" data-action="open">${m.elementKind === 'Class' ? 'Open source' : 'Open designer'}</button>
-        ${isFocus ? '' : '<button class="wide" data-action="focus">Dependencies here</button>'}
+        ${isFocus ? '' : '<button class="wide" data-action="focus">Impact of this</button>'}
         ${CODE_KINDS.has(m.elementKind) ? `<button class="wide" data-action="structure" data-target="${esc(m.id)}">Flow</button>` : ''}
       </div></div>
       ${relation}
@@ -2847,13 +3320,14 @@
 
   // ---------- toolbar & keyboard ----------
   function back() {
-    // From History, Back returns to the map shown before it.
-    if (state.mode === 'history' && state.lastView === 'relations' && state.relations.length) {
+    // From History, Back returns to the view shown before it.
+    const overlay = state.mode === 'history';
+    if (overlay && state.lastView === 'relations' && state.relations.length) {
       requestRelations(true);
       return;
     }
 
-    if (state.mode === 'history' && state.focusPath && state.focusPath !== 'relations') {
+    if (overlay && state.focusPath && state.focusPath !== 'relations') {
       state.goingBack = true;
       send({ type: 'focus', id: state.focusPath, view: state.lastView || undefined });
       return;
@@ -2905,16 +3379,20 @@
   }
 
   $('tab-hist').addEventListener('click', enterHistory);
-  $('tab-deps').addEventListener('click', () => {
+  $('tab-impact').addEventListener('click', () => {
     if (state.mode === 'history') leaveHistory();
-    else if (state.mode === 'structure') toggleStructure();
+    else if (state.mode === 'structure') {
+      const m = state.meta.get(selectedId());
+      enterImpact(m && m.kind === 'method' ? m.path : state.focusPath);
+    }
     else if (state.mode === 'relations') {
       const id = selectedId() || state.relations[0];
-      if (id) send({ type: 'focus', id });
-    }
+      if (id && !id.startsWith('/Xora/')) enterImpact(id);
+    } else enterImpact();
   });
   $('tab-flow').addEventListener('click', () => {
     if (state.mode === 'history') leaveHistory('structure');
+    else if (state.mode === 'impact') leaveImpact();
     else if (state.mode !== 'structure') toggleStructure();
   });
   $('tab-rel').addEventListener('click', enterRelations);
@@ -2957,12 +3435,25 @@
       return;
     }
 
+    if (state.mode === 'impact') {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); moveImpact(e.key === 'ArrowDown' ? 1 : -1); }
+      else if (e.key === 'Enter' && state.impact.selected) openImpactItem(state.impact.selected);
+      else if (e.key === 'Escape' && state.impact.selected) selectImpactItem(null);
+      else if (e.key === 's' || e.key === 'S') leaveImpact();
+      else if (e.key === 'u' || e.key === 'U') { state.impact.customOnly = !state.impact.customOnly; renderImpact(); }
+      else if (e.key === '/') { e.preventDefault(); $('imp-filter').focus(); }
+      else if (e.key === 'Backspace' || (e.key === 'ArrowLeft' && e.altKey)) back();
+      else if (e.key === 'p' || e.key === 'P') toast('Use Copy as list to share the impact.', 'info');
+      return;
+    }
+
     const id = selectedId();
     switch (e.key) {
       case 'f': case 'F': fitAll(); break;
       case 'c': case 'C': centerFocus(); break;
       case 'l': case 'L': if (state.focus) toggleLayout(); break;
       case 's': case 'S': toggleStructure(); break;
+      case 'i': case 'I': if (state.mode !== 'impact') enterImpact(state.mode === 'structure' ? ((state.meta.get(selectedId()) || {}).kind === 'method' ? state.meta.get(selectedId()).path : state.focusPath) : undefined); break;
       case 'p': case 'P': copySnapshot(); break;
       case 'd': case 'D': togglePanel(); break;
       case '/': e.preventDefault(); $('search').focus(); break;
@@ -3030,6 +3521,23 @@
         }, 2500);
         break;
       }
+      case 'impact': { // selects the first item of an entry kind (default: any), then reports the visible list
+        const s = state.impact;
+        if (!s) { report('impact: none loaded'); break; }
+        const pick = s.items.find((i) => (msg.arg ? i.entry === msg.arg : true));
+        if (pick) selectImpactItem(pick.id);
+        const why = [...document.querySelectorAll('.imp-why li')].map((li) => li.textContent.trim().replace(/\s+/g, ' ')).join(' > ');
+        report(`impact target=${s.target} targets=${s.targets.length} items=${s.items.length} entries=${s.items.filter((i) => i.entry).length} rows=${document.querySelectorAll('#imp-body li.row').length} selected=${s.selected || '-'} why=${why.slice(0, 200)}`);
+        break;
+      }
+      case 'impactflow': { // Show flow for the impact item whose id ends with arg (as the button does)
+        const s = state.impact;
+        const item = s && s.items.find((i) => i.id.endsWith(msg.arg || ''));
+        if (!item) { report('impactflow: no item ' + msg.arg); break; }
+        showImpactFlow(item);
+        report('impactflow requested for ' + item.id);
+        break;
+      }
       case 'edgepos': {
         // Reports where the label of the line from id to arg is drawn (rendered coordinates), for click tests.
         const edge = cy.edges().filter((e) => e.source().id() === id && e.target().id() === msg.arg)[0];
@@ -3054,7 +3562,7 @@
         const unsynced = [...cardEls.values()].filter((el) => !el.style.transform).length;
         const minDepth = Number(msg.arg) || 0;
         const rows = [...state.meta.values()].filter((m) => m.instance && m.depth >= minDepth).map((m) =>
-          `${m.id}|d${m.depth}|${m.label}|${m.owner}|c=${m.calls}|${m.loadedDown ? 'L' : '-'}|${m.code.length}/${m.codeLines}${m.recursive ? '|R' : ''}`);
+          `${m.id}|d${m.depth}|${m.label}|${m.owner}|c=${m.calls}|${m.loadedDown ? 'L' : '-'}|${m.code.length}/${m.codeLines}${m.recursive ? '|R' : ''}${m.onPath ? '|PATH' : ''}${m.link ? '|' + m.link : ''}`);
         report(`cards mode=${state.mode} count=${rows.length} dom=${cardEls.size} wires=${wireEls.size} unsynced=${unsynced} title=${$('crumb-title').textContent}`);
         let chunk = '';
         for (const row of rows.slice(0, 120)) {

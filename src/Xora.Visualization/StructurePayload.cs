@@ -13,6 +13,7 @@ namespace Xora.Visualization
             ["type"] = "structure",
             ["focus"] = map.FocusId,
             ["selected"] = map.SelectedId,
+            ["path"] = map.PathIds,
             ["root"] = Node(map.Root),
             ["elapsedMs"] = map.ElapsedMilliseconds,
             ["source"] = source,
@@ -53,6 +54,8 @@ namespace Xora.Visualization
             ["line"] = node.Line,
             ["refs"] = node.References,
             ["note"] = node.Note,
+            ["implements"] = node.ImplementsId,
+            ["link"] = node.PathLink,
             ["total"] = node.ChildrenTotal,
             ["children"] = node.Children?.Select(Node).ToList(),
         };

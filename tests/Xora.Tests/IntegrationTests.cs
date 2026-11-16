@@ -322,6 +322,94 @@ namespace Xora.Tests
             Assert.IsTrue(references.Count > 0);
         }
 
+        [DataTestMethod]
+        [DataRow("/Classes/SalesFormLetter/Methods/run")]
+        [DataRow("/Tables/CustTable/Fields/CustGroup")]
+        [DataRow("/Enums/SalesStatus/EnumValues/Invoiced")]
+        [DataRow("/Edts/CustAccount")]
+        [DataRow("/Tables/CustGroup/Methods/find")]
+        public async Task Impact_ReachesEntryPointsWithinLimits(string target)
+        {
+            var watch = Stopwatch.StartNew();
+            var result = await new ImpactService(xref, catalog).AnalyzeAsync(target, new ImpactOptions(), CancellationToken.None);
+            watch.Stop();
+
+            var entries = result.Items.Where(i => i.EntryKind != null).ToList();
+            TestContext.WriteLine($"{target}: {result.Items.Count} items ({result.Items.Count(i => i.IsCustom)} custom, {result.Items.Count(i => i.Possible)} possible), " +
+                                  $"{entries.Count(e => !e.Possible)} entry points (+{entries.Count(e => e.Possible)} possible), depth {result.DepthReached}, " +
+                                  $"truncated={result.Truncated}, depthLimited={result.DepthLimited}, {watch.ElapsedMilliseconds} ms");
+            foreach (var group in entries.Where(e => !e.Possible).GroupBy(e => e.EntryKind).OrderBy(g => g.Key))
+            {
+                TestContext.WriteLine($"  {group.Key}: {group.Count()} — " + string.Join(", ", group.Take(6).Select(e => e.Label + (e.EntryNote != null ? " [" + e.EntryNote + "]" : string.Empty))));
+            }
+
+            foreach (var depth in result.Items.GroupBy(i => i.Depth).OrderBy(g => g.Key))
+            {
+                TestContext.WriteLine($"  depth {depth.Key}: {depth.Count()} — " + string.Join(", ", depth.Take(4).Select(i => $"{i.Owner}.{i.Label} ({i.Relation})")));
+            }
+
+            foreach (var notice in result.Notices)
+            {
+                TestContext.WriteLine("  notice: " + notice.Text);
+            }
+
+            Assert.IsTrue(result.Found, target + " should be in the cross-reference database");
+            Assert.IsTrue(result.Items.Count > 0, "no dependents");
+            Assert.IsTrue(entries.Count > 0, "no entry points");
+            Assert.IsTrue(result.Items.All(i => i.ViaId != null && (i.ViaId == result.TargetId || result.Items.Any(p => p.Id == i.ViaId))), "every item explains how it was reached");
+            Assert.IsTrue(watch.Elapsed < TimeSpan.FromSeconds(120), "too slow: " + watch.Elapsed);
+        }
+
+        [DataTestMethod]
+        [DataRow("/Tables/CustTable/FieldGroups/Classification", "/Forms/CustTable")]
+        [DataRow("/Forms/CustTable/Controls/Credit_CreditMax", "/Classes/CustTableFormCredMan_Extension/Methods/credManMarkChangeProposalFields")]
+        [DataRow("/Tables/CustTable/Indexes/AccountIdx", "/Tables/CustTable/Methods/find")]
+        [DataRow("/Forms/CustTable/DataSources/CustCollectionsContact", "/Forms/CustTable")]
+        public async Task Impact_PartsAreFoundThroughEveryRecordedSpelling(string target, string expected)
+        {
+            var result = await new ImpactService(xref, catalog).AnalyzeAsync(target, new ImpactOptions(), CancellationToken.None);
+            TestContext.WriteLine($"{target} ({result.TargetPartType}): {result.Items.Count} items, {result.Items.Count(i => i.EntryKind != null)} entry points, {result.ElapsedMilliseconds} ms; " +
+                                  string.Join(", ", result.Items.Take(8).Select(i => i.Id)));
+            Assert.IsTrue(result.Found, string.Join(" ", result.Notices.Select(n => n.Text)));
+            Assert.IsTrue(result.Items.Any(i => i.Id == expected), expected + " should be affected");
+        }
+
+        [TestMethod]
+        public async Task Impact_ImplementationIsReachedThroughItsBaseAndInterfaceMethods()
+        {
+            // A form's pack implements SysPackable.pack: callers use the interface, which Find References on the form method misses.
+            var result = await new ImpactService(xref, catalog).AnalyzeAsync("/Forms/PurchEditLines/Methods/pack", new ImpactOptions(), CancellationToken.None);
+            var viaInterface = result.Items.FirstOrDefault(i => i.Id == "/Classes/SysPackable/Methods/pack");
+            TestContext.WriteLine($"PurchEditLines.pack: {result.Items.Count} items; via SysPackable.pack: {viaInterface?.Relation}; callers of the interface: " +
+                                  result.Items.Count(i => i.ViaId == "/Classes/SysPackable/Methods/pack"));
+            Assert.IsNotNull(viaInterface, "the interface method is reached");
+            Assert.AreEqual("dispatch", viaInterface.Relation);
+            Assert.IsTrue(result.Items.Count(i => i.ViaId == "/Classes/SysPackable/Methods/pack" && i.Relation == "calls") > 5, "callers through the interface are affected");
+            Assert.IsFalse(result.Items.Any(i => i.Id.EndsWith("/Methods/pack", StringComparison.Ordinal) && i.ViaId == "/Classes/SysPackable/Methods/pack"),
+                "other implementations of the interface are not listed");
+
+            var invoice = await new ImpactService(xref, catalog).AnalyzeAsync("/Classes/SalesFormLetter_Invoice/Methods/pack", new ImpactOptions(), CancellationToken.None);
+            Assert.AreEqual("dispatch", invoice.Items.First(i => i.Id == "/Classes/SalesFormLetter/Methods/pack").Relation, "the base method is reached");
+        }
+
+        [TestMethod]
+        public async Task Flow_CallToInterfaceMethod_ListsImplementations()
+        {
+            var structure = new StructureMapService(xref, catalog, new MetadataSourceProvider(new ElementFileLocator(catalog)));
+            var callers = await xref.GetLinksAsync(new LinkQuery
+            {
+                AnchorIds = new[] { (await xref.ResolveAsync(new[] { "/Classes/SysPackable/Methods/pack" }, CancellationToken.None)).Values.Single().Id },
+                Direction = Direction.Upstream, Limit = 3,
+            }, CancellationToken.None);
+            var caller = callers.Select(c => c.OtherPath).First(p => p.Contains("/Methods/"));
+
+            var node = await structure.ExpandAsync(caller, null, CancellationToken.None);
+
+            var implementations = node.Children.Where(c => c.ImplementsId == "/Classes/SysPackable/Methods/pack").ToList();
+            TestContext.WriteLine($"{caller}: {node.Children.Count} children, {implementations.Count} implementations of SysPackable.pack: " + string.Join(", ", implementations.Select(i => i.Id)));
+            Assert.IsTrue(implementations.Count > 0, "implementations listed under the interface call");
+        }
+
         private static async Task<string> FindMethodWithoutCallersAsync()
         {
             foreach (var path in new[] { "/Classes/SalesFormLetter/Methods/main", "/Classes/CustVendTransReorg/Methods/main", "/Classes/HPRecordMapTimingProbe/Methods/main" })

@@ -95,6 +95,8 @@ namespace Xora.Tests
                     XRefSql.HandlerIndex(8),
                     XRefSql.SearchElements(3),
                     XRefSql.ReferencesBetween(2, 3),
+                    XRefSql.Referencing(3),
+                    XRefSql.NamesEndingWith(4),
                 })
                 .Where(s => s != XRefSql.Preamble)
                 .ToList();
