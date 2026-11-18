@@ -10,6 +10,29 @@
 
 ---
 
+## 0o. Update 17: test-code targets, open path cards, auto-reveal, zoom bar, WebView2 fallback (2026-11-18, 0.8.3)
+
+**Fixes:**
+- **Impact of test code showed nothing.** Every caller of a method in a test model (I4CTestSuite helpers called by I4CTestSuite tests) was hidden by "exclude test models". When the target itself is in a test model, test-model callers are now followed like normal code. Tests are still found through `TestCall` and `SysTestCase`. When tests really are hidden, the page says how many and where the option is, instead of "nothing references this".
+- **Superseded requests logged as failures.** A cancelled SQL command surfaces as `SqlException` ("Operation cancelled by user"). `SqlXRefSource.QueryAsync` now rethrows it as a cancellation, which every caller already drops quietly.
+- **Xora window empty in a second Visual Studio.** WebView2 cannot share a data folder between two runtime versions (two VS instances, or a runtime update while one is open): RPC_E_DISCONNECTED. `GraphHostView` retries with a folder for its own process (`…\WebView2-<pid>`), using a fresh control.
+
+**Flow:**
+- A chain opened from Impact opens its cards and highlights, in each caller, the first code line that calls the next step (text match on the shown code). It then frames the last caller, with its call line, next to the change.
+- `revealCards` brings changed cards into view after expand, collapse and open/close code. It pans, and zooms out only as needed, to no less than 35 %.
+- Zoom bar: − / percentage / + / Fit (keys −, +, F). Fit and zoom use the area beside the details panel.
+
+**Verified:**
+- Unit tests: 279 pass, including a test-model target whose test-model callers are followed and the hidden-test count.
+- Harness (16 checks): open path cards; call lines marked, none for an inserted *implements* step; the change and the caller's call line in view; zoom 0.76; + / − / Fit (the whole map beside the panel); opening an off-screen card brings it into view; no JS errors.
+- VS 2026 experimental instance, real data, with your own VS 2026 holding the WebView2 folder on runtime .46 while the test instance used .60:
+  - the fallback was logged and the page loaded;
+  - Impact of `syncReferencePurchaseOrder`, then Show flow on `importLength`: `insert` opens with `this.syncReferencePurchaseOrder(DatabaseLogType::Insert);` highlighted beside the open change, zoom 85 %.
+
+**Not verified:** the test-model fix in VS itself (it is covered by unit tests; your log and the database query confirm the cause).
+
+---
+
 ## 0n. Update 16: Show flow follows the Impact chain (2026-11-16, 0.8.2)
 
 **What it does:** **Show flow** on an Impact item opens a single Flow covering the chain from that item down to the change. For example: `importLength → doImport → doImportData ⇒ SalesQuotation.doImportData → readFromLines → insertIntoAttribSetLine → createAttribSetLine → insert → syncReferencePurchaseOrder`.

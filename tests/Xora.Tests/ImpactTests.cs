@@ -350,11 +350,33 @@ namespace Xora.Tests
             var hidden = await Analyze(xref, "/Classes/Helper/Methods/calc");
             Assert.AreEqual(0, hidden.Items.Count);
             Assert.IsTrue(hidden.Notices.Any(n => n.Text.Contains("test")));
+            Assert.AreEqual(1, hidden.HiddenTests, "the page can say how many tests are hidden");
 
             var shown = await new ImpactService(xref, new FakeClassifier()).AnalyzeAsync("/Classes/Helper/Methods/calc", new ImpactOptions { ExcludeTestModels = false }, CancellationToken.None);
             var test = Item(shown, "/Classes/HelperTest/Methods/testCalc");
             Assert.AreEqual(ImpactPaths.EntryTest, test.EntryKind);
             Assert.IsFalse(test.Follow);
+        }
+
+        [TestMethod]
+        public async Task TargetInATestModel_ShowsAndFollowsItsTestModelCallers()
+        {
+            // Test helpers called by other test code (all in a test model): hiding test models must not hide the target's own dependents.
+            var xref = new FakeXRefSource();
+            xref.Name("/Classes/TestLengths/Methods/addToSalesLine", "I4CTestSuite");
+            xref.Ref("/Classes/LengthTestBase/Methods/salesOrderWithLengths", "/Classes/TestLengths/Methods/addToSalesLine", sourceModule: "I4CTestSuite")
+                .Ref("/Classes/QuoteTest/Methods/quotationWithLengths_splitsIntoLengths", "/Classes/LengthTestBase/Methods/salesOrderWithLengths", ReferenceKind.MethodCall, 12, "I4CTestSuite")
+                .Ref("/Classes/QuoteTest", "/Classes/SysTestCase", ReferenceKind.ClassExtended, sourceModule: "I4CTestSuite");
+
+            var result = await Analyze(xref, "/Classes/TestLengths/Methods/addToSalesLine");
+
+            var helper = Item(result, "/Classes/LengthTestBase/Methods/salesOrderWithLengths");
+            Assert.AreEqual("calls", helper.Relation, "a helper in the test model is followed like normal code");
+            Assert.IsNull(helper.EntryKind);
+            var test = Item(result, "/Classes/QuoteTest/Methods/quotationWithLengths_splitsIntoLengths");
+            Assert.AreEqual(2, test.Depth);
+            Assert.AreEqual(ImpactPaths.EntryTest, test.EntryKind, "the SysTestCase method is still a test to rerun");
+            Assert.AreEqual(0, result.HiddenTests);
         }
 
         [TestMethod]

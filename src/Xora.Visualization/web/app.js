@@ -613,12 +613,14 @@
       return;
     }
 
-    cy.animate({ fit: { eles, padding: 64 } }, {
+    // Fit into the part of the canvas that is not under the toolbar, the details panel or the status line.
+    const area = visibleArea();
+    const box = eles.boundingBox();
+    const zoom = Math.max(cy.minZoom(), Math.min(1.15, (area.x2 - area.x1) / (box.w + 48), (area.y2 - area.y1) / (box.h + 48)));
+    const pan = { x: (area.x1 + area.x2) / 2 - (box.x1 + box.w / 2) * zoom, y: (area.y1 + area.y2) / 2 - (box.y1 + box.h / 2) * zoom };
+    cy.animate({ zoom, pan }, {
       duration: duration == null ? 260 : duration,
-      complete: () => {
-        if (cy.zoom() > 1.15) cy.zoom({ level: 1.15, position: cy.getElementById(state.focus).position() });
-        updateHandles();
-      },
+      complete: () => { syncCards(); updateHandles(); },
     });
   }
 
@@ -1292,7 +1294,9 @@
     }
 
     if (!visible.length) {
-      $('imp-body').innerHTML = `<div class="empty">${s.items.length ? 'Nothing in custom models is affected.' : 'Nothing references this in the cross-reference database.'}</div>${impactFoot()}`;
+      const hidden = msg.hiddenTests ? ` ${msg.hiddenTests} test${msg.hiddenTests === 1 ? '' : 's'} in test models reference it but are hidden (Tools › Options › Xora › Exclude test models).` : '';
+      $('imp-body').innerHTML = `<div class="empty">${s.items.length ? 'Nothing in custom models is affected.'
+        : hidden ? 'Nothing outside test models references this.' + esc(hidden) : 'Nothing references this in the cross-reference database.'}</div>${impactFoot()}`;
       return;
     }
 
@@ -1821,23 +1825,25 @@
       const first = pathCards[0];
       const last = pathCards[pathCards.length - 1];
       $('crumb-title').textContent = `${first.owner}.${first.label} → ${last.owner}.${last.label}`;
+      // Open every card on the path and mark the line where it calls the next one, so the chain reads as code.
+      pathCards.forEach((card, k) => {
+        const next = pathCards[k + 1];
+        card.callsite = next && !next.link ? callLineIndex(card, next.label) : -1;
+        if (card.code.length) setCardOpen(card, true);
+      });
     }
 
     const selected = pathCards.length > 1 ? pathCards[pathCards.length - 1]
       : msg.selected && [...state.meta.values()].find((m) => m.from === root.id && m.path === msg.selected);
-    // The path is fitted once the layout has placed the cards; a long path stays readable (not below 45 %) and ends on its last card.
+    // A path opens on its last step: the caller with its call line highlighted, next to the change.
     runLayout({
       animate: false,
       after: pathCards.length > 1 ? () => {
-        cy.fit(cy.collection(pathCards.map((m) => cy.getElementById(m.id))), 60);
-        if (cy.zoom() < 0.45) {
-          const p = cy.getElementById(selected.id).position();
-          cy.zoom(0.45);
-          cy.pan({ x: cy.width() * 0.62 - p.x * 0.45, y: cy.height() * 0.5 - p.y * 0.45 });
-        }
-
-        syncCards();
-        updateHandles();
+        const caller = pathCards[pathCards.length - 2];
+        const node = cy.getElementById(caller.id);
+        const focusY = caller.callsite >= 0 ? node.position().y - caller.h / 2 + CARD.head + CARD.owner + 5 + caller.callsite * CARD.line : null;
+        cy.zoom(0.85);
+        revealCards([caller.id, selected.id], focusY);
       } : null,
     });
     cy.$(':selected').unselect();
@@ -1935,16 +1941,8 @@
     else if (msg.total > items.length) toast(`Showing the first ${items.length} of ${msg.total} calls of ${anchor.label}`, 'info');
 
     const added = [...state.meta.keys()].filter((k) => !before.has(k));
-    runLayout({
-      after: () => {
-        if (!added.length) return;
-        const eles = cy.getElementById(anchor.id).union(cy.collection(added.slice(0, 6).map((k) => cy.getElementById(k))));
-        const box = eles.renderedBoundingBox();
-        if (box.x1 < 0 || box.y1 < 0 || box.x2 > cy.width() || box.y2 > cy.height()) {
-          cy.animate({ center: { eles } }, { duration: 260, complete: updateHandles });
-        }
-      },
-    });
+    // The card and the calls it just opened come into view (zooming out a little when needed).
+    runLayout({ after: () => { if (added.length) revealCards([anchor.id, ...added]); } });
     renderPanel(selectedId() || state.focus);
     renderStatus();
   }
@@ -1972,19 +1970,30 @@
     if (!m || !m.instance) return;
     const open = force == null ? !m.open : force;
     if (open === !!m.open) return;
+    setCardOpen(m, open);
+    // The opened (or closed) card stays in view, with as much of its code as fits.
+    runLayout({ after: () => revealCards([id]) });
+    renderPanel(selectedId() || state.focus);
+  }
+
+  /** Index of the first code line of a card that calls `name(`, or -1 (a light text match on the shown code). */
+  function callLineIndex(card, name) {
+    const call = new RegExp('(^|[^A-Za-z0-9_])' + String(name).replace(/[^A-Za-z0-9_]/g, '') + '\\s*\\(');
+    return card.code.findIndex((line, i) => i > 0 && call.test(line.replace(/\/\/.*$/, '')));
+  }
+
+  /** Opens or closes a card's code without a new layout (the caller lays out). */
+  function setCardOpen(m, open) {
     m.open = open;
     Object.assign(m, cardSize(m));
-    cy.getElementById(id).data({ w: m.w, h: m.h });
-    const el = cardEls.get(id);
+    cy.getElementById(m.id).data({ w: m.w, h: m.h });
+    const el = cardEls.get(m.id);
     if (el) {
       el.classList.toggle('open', m.open);
       el.style.width = m.w + 'px';
       el.style.height = m.h + 'px';
       el.innerHTML = cardHtml(m);
     }
-
-    runLayout();
-    renderPanel(selectedId() || state.focus);
   }
 
   /**
@@ -2020,6 +2029,41 @@
   }
 
   /** Opens at a readable zoom with the given card near the top left (its calls are to its right). */
+  /** The part of the canvas not covered by the toolbar, the details panel and the status line (rendered pixels). */
+  function visibleArea() {
+    const panel = state.panelOpen && !$('panel').classList.contains('collapsed') ? $('panel').getBoundingClientRect().width + 24 : 0;
+    return { x1: 16, y1: 64, x2: cy.width() - 16 - panel, y2: cy.height() - 40 };
+  }
+
+  /**
+   * Brings changed cards into view after an action (expand, collapse, open code, a path from Impact). Nothing moves when
+   * they are already visible. Otherwise the view pans, and zooms out only as far as needed (never below 35 %); when they
+   * still do not fit, the first id (the card acted on) is kept in view, top-left. `focusY` (model y) is a point of the
+   * first card that should stay visible, e.g. a highlighted call line.
+   */
+  function revealCards(ids, focusY) {
+    const eles = cy.collection(ids.map((id) => cy.getElementById(id)).filter((n) => n.length));
+    if (!eles.length) return;
+    const area = visibleArea();
+    const box = eles.renderedBoundingBox();
+    if (box.x1 >= area.x1 && box.y1 >= area.y1 && box.x2 <= area.x2 && box.y2 <= area.y2) return;
+    const model = eles.boundingBox();
+    const fitZoom = Math.min((area.x2 - area.x1) / (model.w + 40), (area.y2 - area.y1) / (model.h + 40));
+    const zoom = Math.max(0.35, Math.min(cy.zoom(), fitZoom));
+    let pan;
+    if (fitZoom >= 0.35) {
+      // Everything fits: centre the cards in the visible area.
+      pan = { x: (area.x1 + area.x2) / 2 - (model.x1 + model.w / 2) * zoom, y: (area.y1 + area.y2) / 2 - (model.y1 + model.h / 2) * zoom };
+    } else {
+      // Too big: keep the acted-on card (and the focus line) in view, from its top-left corner.
+      const first = eles[0].boundingBox();
+      const y = focusY != null ? Math.max(first.y1, focusY - (area.y2 - area.y1) * 0.35 / zoom) : first.y1;
+      pan = { x: area.x1 + 20 - first.x1 * zoom, y: area.y1 + 12 - y * zoom };
+    }
+
+    cy.animate({ zoom, pan }, { duration: 280, easing: 'ease-out-cubic', complete: () => { syncCards(); updateHandles(); } });
+  }
+
   function fitStructure(m) {
     const zoom = 0.85;
     cy.zoom(zoom);
@@ -2113,7 +2157,7 @@
     const foot = cardFooter(m);
     const owner = m.open && m.kind === 'method' ? `<div class="card-owner">${ownerHtml(m)}</div>` : '';
     const code = m.open && m.code.length
-      ? `<div class="card-code">${m.code.map((l) => `<div class="ln">${highlightXpp(l) || ' '}</div>`).join('')}</div>`
+      ? `<div class="card-code">${m.code.map((l, i) => `<div class="ln${i === m.callsite ? ' callsite' : ''}"${i === m.callsite ? ' title="Calls the next method on the path"' : ''}>${highlightXpp(l) || ' '}</div>`).join('')}</div>`
       : '';
     const chevron = `<span class="chev" title="${m.open ? 'Hide code' : 'Show code'} (click)">${m.open ? '▾' : '▸'}</span>`;
     // Only the header (passed through to the canvas) opens/closes the card. The body takes its own pointer events so
@@ -2676,7 +2720,8 @@
       if (dir === 'up') m.loadedUp = false; else m.loadedDown = false;
     }
 
-    runLayout();
+    // After hiding a branch, the card it hung from stays in view.
+    runLayout({ after: () => revealCards([id]) });
     renderPanel(selectedId());
   }
 
@@ -3364,6 +3409,19 @@
     runLayout({ fit: true });
   }
 
+  /** Zooms by a factor around the middle of the visible area (not under the details panel). */
+  function zoomBy(factor) {
+    const area = visibleArea();
+    const level = Math.max(cy.minZoom(), Math.min(cy.maxZoom(), cy.zoom() * factor));
+    cy.animate({ zoom: { level, renderedPosition: { x: (area.x1 + area.x2) / 2, y: (area.y1 + area.y2) / 2 } } },
+      { duration: 160, complete: () => { syncCards(); updateHandles(); } });
+  }
+
+  $('btn-zoom-in').addEventListener('click', () => zoomBy(1.25));
+  $('btn-zoom-out').addEventListener('click', () => zoomBy(0.8));
+  $('btn-zoom-fit').addEventListener('click', () => fitAll());
+  cy.on('zoom', () => { $('zoom-pct').textContent = Math.round(cy.zoom() * 100) + '%'; });
+
   $('btn-back').addEventListener('click', back);
   $('btn-find').addEventListener('click', () => openFinder());
   $('btn-empty-find').addEventListener('click', () => openFinder());
@@ -3450,6 +3508,8 @@
     const id = selectedId();
     switch (e.key) {
       case 'f': case 'F': fitAll(); break;
+      case '+': case '=': zoomBy(1.25); break;
+      case '-': case '_': zoomBy(0.8); break;
       case 'c': case 'C': centerFocus(); break;
       case 'l': case 'L': if (state.focus) toggleLayout(); break;
       case 's': case 'S': toggleStructure(); break;

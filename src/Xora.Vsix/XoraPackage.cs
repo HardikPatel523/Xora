@@ -25,7 +25,7 @@ namespace Xora.Vsix
         public const int ShowHistory = 0x0104;
         public const int ShowHistoryFromEditor = 0x0105;
 
-        public const string Version = "0.8.2-preview";
+        public const string Version = "0.8.3-preview";
     }
 
     [PackageRegistration(UseManagedResourcesOnly = true, AllowsBackgroundLoading = true)]

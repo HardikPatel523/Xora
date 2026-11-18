@@ -33,6 +33,7 @@ namespace Xora.Visualization
                 ["truncated"] = result.Truncated,
                 ["depthLimited"] = result.DepthLimited,
                 ["depth"] = result.DepthReached,
+                ["hiddenTests"] = result.HiddenTests,
                 ["elapsedMs"] = result.ElapsedMilliseconds,
                 ["source"] = source,
                 ["notices"] = result.Notices.Select(n => new Dictionary<string, object> { ["level"] = n.Level.ToString().ToLowerInvariant(), ["text"] = n.Text }).ToList(),

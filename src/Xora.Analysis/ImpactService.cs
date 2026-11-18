@@ -138,6 +138,7 @@ namespace Xora.Analysis
                     result.Found = names.Count > 0;
                     target.Module = names.Values.Select(n => n.Module).FirstOrDefault(m => m != null);
                     target.IsCustom = target.Module != null && classifier.IsCustom(target.Module);
+                    run.TargetIsTestCode = target.Module != null && classifier.IsTest(target.Module);
                     if (!result.Found)
                     {
                         result.Notices.Add(new Notice(NoticeLevel.Warning, result.TargetKind == ImpactPaths.PartKind || result.TargetKind == ImpactPaths.FieldKind || result.TargetKind == ImpactPaths.EnumValueKind
@@ -318,7 +319,9 @@ namespace Xora.Analysis
                 .Where(x => x.reference != null && Relevant(x.row, x.parent, x.reference))
                 .Select(x =>
                 {
-                    if (x.module != null && classifier.IsTest(x.module) && x.reference.EntryKind == null)
+                    // Code in a test model is a test to rerun, unless the target is test code itself: then it is the
+                    // dependents' own code (helpers calling helpers) and is followed like any other code.
+                    if (!run.TargetIsTestCode && x.module != null && classifier.IsTest(x.module) && x.reference.EntryKind == null)
                     {
                         x.reference.EntryKind = ImpactPaths.EntryTest;
                         x.reference.Relation = "test";
@@ -340,7 +343,7 @@ namespace Xora.Analysis
                     break;
                 }
 
-                if (x.reference.EntryKind == ImpactPaths.EntryTest && run.Options.ExcludeTestModels && x.module != null && classifier.IsTest(x.module))
+                if (x.reference.EntryKind == ImpactPaths.EntryTest && run.Options.ExcludeTestModels && !run.TargetIsTestCode && x.module != null && classifier.IsTest(x.module))
                 {
                     run.HiddenTests.Add(x.reference.Id);
                     continue;
@@ -535,6 +538,7 @@ namespace Xora.Analysis
                     $"{capped.Count} widely used item(s) list only their first {run.Options.MaxReferencesPerItem} dependents (entry points and custom code first)."));
             }
 
+            result.HiddenTests = run.HiddenTests.Count;
             if (run.HiddenTests.Count > 0)
             {
                 result.Notices.Add(new Notice(NoticeLevel.Info, $"{run.HiddenTests.Count} test(s) in test models are hidden (Tools › Options › Xora)."));
@@ -568,6 +572,12 @@ namespace Xora.Analysis
             public Dictionary<string, ImpactItem> Visited { get; } = new Dictionary<string, ImpactItem>(StringComparer.OrdinalIgnoreCase);
 
             public HashSet<string> HiddenTests { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            /// <summary>
+            /// True when the target is in a test model: references from test models are then the target's own dependents and
+            /// are neither hidden nor stopped at (tests are still found through TestCall and SysTestCase).
+            /// </summary>
+            public bool TargetIsTestCode { get; set; }
 
             /// <summary>
             /// True while the final entry points (batch classes, menu items that start classes) are added: they are what a

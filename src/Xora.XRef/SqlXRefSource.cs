@@ -488,6 +488,20 @@ namespace Xora.XRef
 
         private async Task QueryAsync(string sql, Action<SqlCommand> addParameters, Action<IDataRecord> read, CancellationToken cancellationToken)
         {
+            try
+            {
+                await RunQueryAsync(sql, addParameters, read, cancellationToken).ConfigureAwait(false);
+            }
+            catch (SqlException ex) when (cancellationToken.IsCancellationRequested)
+            {
+                // A cancelled command surfaces as "A severe error occurred… Operation cancelled by user": report it as the
+                // cancellation it is, so a superseded request is dropped quietly instead of logged as a failure.
+                throw new OperationCanceledException("The query was cancelled.", ex, cancellationToken);
+            }
+        }
+
+        private async Task RunQueryAsync(string sql, Action<SqlCommand> addParameters, Action<IDataRecord> read, CancellationToken cancellationToken)
+        {
             using (var connection = new SqlConnection(connectionString))
             {
                 await connection.OpenAsync(cancellationToken).ConfigureAwait(false);

@@ -715,3 +715,13 @@ body.mode-impact .notices { top: auto; bottom: 44px; }
 /* Flow opened from Impact: the chain from the affected method to the change */
 .card.onpath { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft), 0 2px 10px rgba(0, 0, 0, 0.16); }
 .card.onpath .card-head .name { color: var(--accent); }
+/* The line where a path card calls the next method on the path */
+.card-code .ln.callsite { margin: 0 -12px; padding: 0 9px; border-left: 3px solid var(--accent); background: var(--accent-soft); }
+
+/* Zoom controls on the map (Flow, Relations): − / Fit / + */
+.zoombar { position: absolute; right: 16px; bottom: 36px; z-index: 15; display: flex; align-items: center; gap: 2px; padding: 3px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow); backdrop-filter: blur(14px); }
+body.panel-open .zoombar { right: 328px; }
+body.mode-impact .zoombar, body.mode-history .zoombar { display: none; }
+.zoombar button { height: 26px; min-width: 26px; padding: 0 8px; border: none; border-radius: 7px; font-size: 12px; color: var(--text-muted); }
+.zoombar button:hover { color: var(--text); }
+.zoombar .zoom-pct { min-width: 42px; text-align: center; font-size: 10.5px; color: var(--text-faint); }

@@ -2,7 +2,7 @@
 
 *Visual Intelligence for X++ Developers.* A Visual Studio extension for Dynamics 365 Finance & Operations / SCM developers.
 
-**Status: 0.8.2-preview prototype.** One entry point, **Xora › Show in Xora** (X++ editor right-click or Extensions menu), plus **Xora › Show History**, and four tabs:
+**Status: 0.8.3-preview prototype.** One entry point, **Xora › Show in Xora** (X++ editor right-click or Extensions menu), plus **Xora › Show History**, and four tabs:
 - **Impact:** everything a change can affect, followed upward level by level to the entry points a tester can run.
   - **What you can analyse:** a method, a whole element (class, table, form, data entity, view, query, map, EDT, enum, extension, menu item, …), or any named part of it: a field, field group, index, relation, data source, control, mapping or enum value. Pick it in the left column.
   - **What is followed:** callers of methods; code and metadata that use fields, field groups, controls and data sources; fields typed by an EDT or enum; EDTs that extend it; views and queries over it; derived classes.
@@ -17,7 +17,10 @@
   - Click a card to open its full signature, class and code in place.
   - Use `›` to see the methods it calls, in source order, and keep expanding to follow the flow.
   - A call to an interface or abstract method lists its possible implementations right after it (custom code first).
-  - Everything starts collapsed.
+  - Everything starts collapsed, except a chain opened from Impact: its cards are open, with the line that calls the next step highlighted.
+  - After each action (expand, collapse, open code) the view moves to show what changed, zooming out only as far as needed.
+  - Zoom bar at the bottom right: **−** / **+** (keys − and +) and **Fit** (F) to see the whole map beside the details panel.
+- **Test code:** when the target is in a test model, its callers in test models are shown and followed (they are hidden only when the target is production code; Tools › Options › Xora).
 - **Relations:** enter any number of components (classes, tables, forms, data entities, …; up to 20) and see how they relate.
   - Direct links between them, plus "in-between" elements that connect two or more of them.
   - Lines show the kind (relation, uses, form uses, extends, CoC, …) and the number of references.

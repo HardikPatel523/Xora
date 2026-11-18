@@ -33,6 +33,9 @@ namespace Xora.Core
 
         public int DepthReached { get; set; }
 
+        /// <summary>Tests in test models that reference the dependents but are hidden (Tools › Options › Xora).</summary>
+        public int HiddenTests { get; set; }
+
         public long ElapsedMilliseconds { get; set; }
     }
 
