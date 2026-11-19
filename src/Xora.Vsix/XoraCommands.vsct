@@ -91,6 +91,30 @@
           <LocCanonicalName>.Xora.ShowHistoryFromEditor</LocCanonicalName>
         </Strings>
       </Button>
+      <!-- Performance Lens: static review of a model's X++ queries and forms, plus trace import. -->
+      <Button guid="guidXoraCmdSet" id="cmdPerformanceLens" priority="0x0106" type="Button">
+        <Parent guid="guidXoraCmdSet" id="XoraMenuGroup" />
+        <Icon guid="ImageCatalogGuid" id="Performance" />
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <CommandFlag>AllowParams</CommandFlag>
+        <Strings>
+          <ButtonText>Performance Lens</ButtonText>
+          <CanonicalName>.Xora.PerformanceLens</CanonicalName>
+          <LocCanonicalName>.Xora.PerformanceLens</LocCanonicalName>
+        </Strings>
+      </Button>
+      <!-- Model & Package Dependencies from the installed model descriptors (read-only). -->
+      <Button guid="guidXoraCmdSet" id="cmdModelDependencies" priority="0x0107" type="Button">
+        <Parent guid="guidXoraCmdSet" id="XoraMenuGroup" />
+        <Icon guid="ImageCatalogGuid" id="DependancyGraph" />
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <CommandFlag>AllowParams</CommandFlag>
+        <Strings>
+          <ButtonText>Model Dependencies</ButtonText>
+          <CanonicalName>.Xora.ModelDependencies</CanonicalName>
+          <LocCanonicalName>.Xora.ModelDependencies</LocCanonicalName>
+        </Strings>
+      </Button>
       <Button guid="guidXoraCmdSet" id="cmdFindMethod" priority="0x0110" type="Button">
         <Parent guid="guidXoraCmdSet" id="XoraMenuGroup" />
         <Icon guid="ImageCatalogGuid" id="Search" />
@@ -142,6 +166,8 @@
       <IDSymbol name="cmdShowContext" value="0x0103" />
       <IDSymbol name="cmdShowHistory" value="0x0104" />
       <IDSymbol name="cmdShowHistoryContext" value="0x0105" />
+      <IDSymbol name="cmdPerformanceLens" value="0x0106" />
+      <IDSymbol name="cmdModelDependencies" value="0x0107" />
     </GuidSymbol>
   </Symbols>
 </CommandTable>

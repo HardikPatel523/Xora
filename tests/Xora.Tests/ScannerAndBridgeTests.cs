@@ -276,6 +276,44 @@ namespace Xora.Tests
         }
 
         [TestMethod]
+        public void Parses_PerformanceLensAndModelGraphMessages()
+        {
+            Assert.IsTrue(BridgeProtocol.TryParse("{\"type\":\"perfScan\"}", out var active, out _));
+            Assert.IsNull(active.Model, "no model: the active project's model");
+            Assert.IsTrue(BridgeProtocol.TryParse("{\"type\":\"perfScan\",\"package\":\"ApplicationSuite\",\"model\":\"Tax Books Application Suite Integration\",\"projectOnly\":true}", out var scan, out var error), error);
+            Assert.AreEqual("Tax Books Application Suite Integration", scan.Model);
+            Assert.IsTrue(scan.ProjectOnly);
+            Assert.IsTrue(BridgeProtocol.TryParse("{\"type\":\"traceImport\",\"sample\":true}", out var trace, out _));
+            Assert.IsTrue(trace.Sample);
+            Assert.IsTrue(BridgeProtocol.TryParse("{\"type\":\"modelGraph\",\"node\":\"model:Suite/Tax Integration\",\"dependencies\":false,\"transitive\":true}", out var graph, out error), error);
+            Assert.AreEqual("model:Suite/Tax Integration", graph.Node);
+            Assert.IsFalse(graph.Dependencies);
+            Assert.IsTrue(graph.Transitive);
+            Assert.IsTrue(BridgeProtocol.TryParse("{\"type\":\"openDescriptor\",\"node\":\"package:I4C\"}", out var descriptor, out _));
+            Assert.IsTrue(descriptor.Dependencies, "default: dependencies");
+            Assert.IsTrue(BridgeProtocol.TryParse("{\"type\":\"open\",\"id\":\"/Tables/T/Methods/find\",\"lineOffset\":7}", out var open, out _));
+            Assert.AreEqual(7, open.LineOffset);
+            foreach (var type in new[] { "perfInit", "perfCancel", "traceCancel", "modelInit", "modelRefresh" })
+            {
+                Assert.IsTrue(BridgeProtocol.TryParse("{\"type\":\"" + type + "\"}", out _, out error), type + ": " + error);
+            }
+        }
+
+        [DataTestMethod]
+        [DataRow("{\"type\":\"perfScan\",\"model\":\"..\\\\..\\\\Windows\"}")]
+        [DataRow("{\"type\":\"perfScan\",\"model\":\"<script>\"}")]
+        [DataRow("{\"type\":\"perfScan\",\"package\":5}")]
+        [DataRow("{\"type\":\"modelGraph\"}")]
+        [DataRow("{\"type\":\"modelGraph\",\"node\":\"C:\\\\AOSService\\\\x.xml\"}")]
+        [DataRow("{\"type\":\"modelGraph\",\"node\":\"file:Suite\"}")]
+        [DataRow("{\"type\":\"openDescriptor\",\"node\":\"model:A/B/C\"}")]
+        public void Rejects_InvalidPerformanceAndModelMessages(string json)
+        {
+            Assert.IsFalse(BridgeProtocol.TryParse(json, out _, out var error));
+            Assert.IsNotNull(error);
+        }
+
+        [TestMethod]
         public void Rejects_TooLongFlowPath()
         {
             var ids = string.Join(",", Enumerable.Range(0, BridgeProtocol.MaxPathLength + 1).Select(i => "\"/Classes/C" + i + "/Methods/m\""));

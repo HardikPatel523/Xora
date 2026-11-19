@@ -48,12 +48,34 @@ Xora.Show /Tables/CustTable /Tables/SalesTable /Classes/SalesFormLetter   (Relat
 Xora.ShowHistory /Tables/CsInvLenTrns                   (History of an element, local Git)
 Xora.ShowHistory /Tables/CsInvLenTrns /Tables/CsInvLenTrns/Methods/insert   (History with a part preselected)
 Xora.ShowHistory /Tables/CsInvLenTrns FieldGroups/AutoReport
+Xora.PerformanceLens                                    (Performance Lens; shows the active project's model, waits for Scan)
+Xora.PerformanceLens project                            (scan only the active project's elements)
+Xora.PerformanceLens I4C                                (scan an installed model by name)
+Xora.ModelDependencies                                  (dependency graph of the active project's model)
+Xora.ModelDependencies ApplicationSuite                 (a model or package by name)
+Xora.Diagnostics page perf                              (DEBUG: logs the Performance Lens state to the Xora output)
+Xora.Diagnostics page perfopen - index-leading-key      (DEBUG: selects the first finding of a rule and opens its source)
+Xora.Diagnostics page mg                                (DEBUG: logs the model graph state)
 Xora.Diagnostics flow /Forms/CustTable
 Xora.Diagnostics impact /Tables/CustTable/FieldGroups/Classification
 Xora.Diagnostics map /Classes/SalesFormLetter/Methods/run   (the former Dependencies map; no longer a tab)
 Xora.Diagnostics
 Xora.Diagnostics navigate /Tables/CustTable/Methods/insert
 ```
+
+## Performance Lens and Model Dependencies
+
+- Both read only metadata files: they use a metadata-only session (environment, model catalog, element locator) and work without the cross-reference database. Navigation (`open`) uses the same session, so Open source works even when DYNAMICSXREFDB is unavailable; Show flow still needs it.
+- The scan runs in `PerformanceLensService` (Xora.Analysis/Performance) over `AxMetadataRepository` (one per scan; caches tables, views and extension indexes). Rules only report what the source or metadata establishes; anything else becomes a `CoverageGap`.
+- `XppQueryScanner` is a small tokenizer/parser for select statements, not an X++ compiler. Extend it with a test in `XppQueryScannerTests` first.
+- Verified metadata shapes (reference VM, PU 10.0.x): `AxModelInfo` descriptors (`ModelModule`, `ModuleReferences`, `ModelReferences`), `AxTable`/`AxTableExtension` `Fields` and `Indexes/AxTableIndex/Fields/AxTableIndexField/DataField`, `SaveDataPerCompany`, `TableType`, `CacheLookup`; `AxView`/`AxDataEntityView` `ViewMetadata/DataSources` (`AxQuerySimpleRootDataSource`, `AxQuerySimpleEmbeddedDataSource`, `JoinMode`, `Ranges`) or `<Query>`; `AxForm` root `DataSources/AxFormDataSource` (`Table`, `JoinSource`, `LinkType`), design controls with `i:type` (`AxFormGridControl`, `AxFormTabPageControl`) and `DataMethod`; `AxFormExtension` root `DataSources`. D365 projects are `.rnrproj` with `<Model>` and `<Content Include="AxClass\Name">`.
+- The page's payloads are built by `PerformancePayload` and `ModelGraphPayload` (Xora.Visualization), so tests can produce the exact JSON the page reads.
+- The trace format is documented in the README (*Runtime trace import*); the sample is `docs/samples/xora-trace-sample.csv` and is bundled in the VSIX under `samples\`.
+
+## Tests
+
+- `XppQueryScannerTests`, `PerformanceLensTests`, `TraceImportTests` and `ModelDependencyTests` build sanitized metadata on the fly with `MetadataFixture` (descriptors, tables, table extensions, views, forms, classes and `.rnrproj` files with the real XML shapes) in a temporary folder.
+- `MetadataIntegrationTests` (category Integration) scan the largest custom model installed on the machine and build its dependency graph; they need no database and are Inconclusive when no metadata folder exists. They write a summary to `%TEMP%\xora-perf-scan.txt` and the page payloads to `%TEMP%\xora-*.json`.
 
 ## Encoding
 

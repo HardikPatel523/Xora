@@ -24,8 +24,10 @@ namespace Xora.Vsix
         public const int ShowFromEditor = 0x0103;
         public const int ShowHistory = 0x0104;
         public const int ShowHistoryFromEditor = 0x0105;
+        public const int PerformanceLens = 0x0106;
+        public const int ModelDependencies = 0x0107;
 
-        public const string Version = "0.8.3-preview";
+        public const string Version = "0.9.0-preview";
     }
 
     [PackageRegistration(UseManagedResourcesOnly = true, AllowsBackgroundLoading = true)]

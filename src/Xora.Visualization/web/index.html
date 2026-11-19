@@ -24,6 +24,8 @@
         <button role="tab" id="tab-flow" title="Flow: methods with their code, and what each one calls (S)">Flow</button>
         <button role="tab" id="tab-rel" title="Relations: how several components relate to each other">Relations</button>
         <button role="tab" id="tab-hist" title="History: who changed this element, its methods, fields, … and when (local Git)">History</button>
+        <button role="tab" id="tab-perf" title="Performance Lens: review a model's X++ queries, loops and forms; import a trace">Performance</button>
+        <button role="tab" id="tab-models" title="Model Dependencies: what a model or package depends on and what depends on it (installed descriptors)">Models</button>
       </div>
       <span id="crumb-title"></span></div>
     <div class="divider"></div>
@@ -82,6 +84,72 @@
     </div>
   </section>
 
+  <!-- Performance Lens: scope, filters and coverage | findings or trace hotspots -->
+  <section class="perf" id="perf" aria-label="Performance Lens">
+    <div class="hist-col">
+      <div class="hist-head"><span class="hist-title">Performance Lens</span>
+        <div class="seg" role="tablist" aria-label="Performance view">
+          <button id="perf-view-findings" class="on" title="Static review of the selected scope">Findings</button>
+          <button id="perf-view-trace" title="Observed timings from an imported trace (preview: Xora trace CSV)">Trace <span class="pv">Preview</span></button>
+        </div>
+      </div>
+      <div class="perf-side" id="perf-side">
+        <div class="perf-block">
+          <div class="perf-label">Scope</div>
+          <div class="perf-project" id="perf-project"></div>
+          <select id="perf-model" aria-label="Model to scan"></select>
+          <label class="perf-radio"><input type="radio" name="perf-scope" id="perf-scope-model" checked> Whole model</label>
+          <label class="perf-radio"><input type="radio" name="perf-scope" id="perf-scope-project"> Only the active project's elements</label>
+          <div class="perf-scope-note" id="perf-scope-note"></div>
+          <div class="perf-actions">
+            <button class="primary" id="perf-scan" title="Scan the selected scope (read-only)">Scan</button>
+            <button id="perf-cancel" hidden>Cancel</button>
+          </div>
+          <div class="perf-progress" id="perf-progress" hidden><div class="bar"><i id="perf-bar"></i></div><span id="perf-progress-text"></span></div>
+        </div>
+        <div class="perf-block" id="perf-filters">
+          <div class="perf-label">Filter findings</div>
+          <input id="perf-filter" type="text" placeholder="Filter by element, table, text…" spellcheck="false" autocomplete="off">
+          <div class="chips" id="perf-cat"></div>
+          <div class="chips" id="perf-sev"></div>
+          <div class="chips" id="perf-conf"></div>
+          <div class="chips" id="perf-preview"></div>
+        </div>
+        <div class="perf-block" id="perf-coverage"></div>
+      </div>
+    </div>
+    <div class="hist-col hist-main">
+      <div class="hist-head imp-head" id="perf-head"></div>
+      <div class="hist-body imp-body" id="perf-body"></div>
+    </div>
+  </section>
+
+  <!-- Model Dependencies: models and packages | graph | details of the selected node or edge -->
+  <section class="models" id="models" aria-label="Model Dependencies">
+    <div class="hist-col">
+      <div class="hist-head"><span class="hist-title">Models and packages</span><input id="mg-filter" type="text" placeholder="Search models and packages…" spellcheck="false" autocomplete="off"></div>
+      <ul class="hist-list" id="mg-list"></ul>
+      <div class="mg-roots" id="mg-roots"></div>
+    </div>
+    <div class="hist-col mg-main">
+      <div class="hist-head imp-head" id="mg-head"></div>
+      <div class="mg-canvas" id="mg-cy" aria-label="Dependency graph"></div>
+      <div class="mg-legend" id="mg-legend">
+        <span><i class="box package"></i>Package</span>
+        <span><i class="box model"></i>Model</span>
+        <span><i class="box custom"></i>Custom</span>
+        <span><i class="box missing"></i>Not installed</span>
+        <span><i class="line refs"></i>references (arrow → what is depended on)</span>
+        <span><i class="line contains"></i>contains</span>
+        <span><i class="line cycle"></i>cycle</span>
+      </div>
+    </div>
+    <div class="hist-col">
+      <div class="hist-head"><span class="hist-title">Details</span></div>
+      <div class="hist-body" id="mg-detail"></div>
+    </div>
+  </section>
+
   <!-- Relations: the components to relate -->
   <div class="relbar" id="relbar" hidden>
     <span class="relbar-title">Components</span>
@@ -131,6 +199,7 @@
     <p class="tagline">Visual Intelligence for X++ Developers</p>
     <p class="hint">Right-click in the X++ editor and choose <b>Xora › Show in Xora</b>,<br>or search for any class, table, form or method.</p>
     <button class="primary" id="btn-empty-find">Find <kbd>Ctrl K</kbd></button>
+    <p class="hint" style="margin-top:18px">Review a whole model: <a href="#" id="link-empty-perf">Performance Lens</a> · <a href="#" id="link-empty-models">Model dependencies</a></p>
   </section>
   <section class="state" id="state-error" hidden>
     <div class="state-icon warn">!</div>

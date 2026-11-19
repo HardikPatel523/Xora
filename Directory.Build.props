@@ -5,10 +5,10 @@
     <Company>Xora</Company>
     <Product>Xora — X++ Developer Intelligence</Product>
     <Copyright>Copyright © Xora 2026</Copyright>
-    <Version>0.8.3</Version>
-    <AssemblyVersion>0.8.3.0</AssemblyVersion>
-    <FileVersion>0.8.3.0</FileVersion>
-    <InformationalVersion>0.8.3-preview</InformationalVersion>
+    <Version>0.9.0</Version>
+    <AssemblyVersion>0.9.0.0</AssemblyVersion>
+    <FileVersion>0.9.0.0</FileVersion>
+    <InformationalVersion>0.9.0-preview</InformationalVersion>
     <Deterministic>true</Deterministic>
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
     <NoWarn>$(NoWarn);NU1604;NU1701</NoWarn>

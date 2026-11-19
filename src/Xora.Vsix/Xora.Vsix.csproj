@@ -53,6 +53,8 @@
     <Compile Include="XoraOptions.cs" />
     <Compile Include="MethodMapToolWindow.cs" />
     <Compile Include="MethodMapController.cs" />
+    <Compile Include="MethodMapController.Performance.cs" />
+    <Compile Include="MethodMapController.Models.cs" />
     <Compile Include="CommandHandlers.cs" />
   </ItemGroup>
   <ItemGroup>
@@ -68,6 +70,12 @@
     <Content Include="..\..\THIRD-PARTY-NOTICES.txt">
       <Link>THIRD-PARTY-NOTICES.txt</Link>
       <IncludeInVSIX>true</IncludeInVSIX>
+    </Content>
+    <!-- Sanitized sample for Performance Lens › Trace › Open sample (Xora trace CSV v1). -->
+    <Content Include="..\..\docs\samples\xora-trace-sample.csv">
+      <Link>samples\xora-trace-sample.csv</Link>
+      <IncludeInVSIX>true</IncludeInVSIX>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
     <!-- Bundled, offline graph app (no CDN). -->
     <Content Include="..\Xora.Visualization\web\**\*.*">

@@ -20,6 +20,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Xora.Core\Xora.Core.csproj" />
+    <ProjectReference Include="..\Xora.Analysis\Xora.Analysis.csproj" />
   </ItemGroup>
 </Project>
 

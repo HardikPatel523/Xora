@@ -676,6 +676,21 @@
       case 'historyDiff': renderHistoryDiff(msg); break;
       case 'commitDetail': renderCommitDetail(msg); break;
       case 'impact': loadImpact(msg); break;
+      case 'perfOpen': enterPerf(); break;
+      case 'perfContext': state.perf.ctx = msg; $('perf-model').dataset.filled = ''; renderPerf(); break;
+      case 'perfProgress': applyPerfProgress(msg); break;
+      case 'perfResult': applyPerfResult(msg); break;
+      case 'perfObserved': applyPerfObserved(msg); break;
+      case 'traceProgress': {
+        const was = state.perf.importing;
+        state.perf.importing = msg.fraction < 1;
+        if (was !== state.perf.importing && state.mode === 'perf' && state.perf.view === 'trace') renderTrace();
+        break;
+      }
+      case 'traceResult': applyTraceResult(msg); break;
+      case 'modelOpen': enterModels(); break;
+      case 'modelInit': applyModelInit(msg); break;
+      case 'modelGraph': loadModelGraph(msg); break;
       case 'test': runTest(msg); break;
       default: break;
     }
@@ -685,6 +700,7 @@
     document.documentElement.dataset.theme = msg.dark ? 'dark' : 'light';
     if (msg.background) document.documentElement.style.setProperty('--bg', msg.background);
     restyle();
+    if (mg) mg.style(mgStyle());
   }
 
   function showLoading(text) {
@@ -728,8 +744,13 @@
     document.body.classList.toggle('mode-impact', mode === 'impact');
     document.body.classList.toggle('mode-method', mode === 'method');
     document.body.classList.toggle('mode-element', mode === 'element');
+    document.body.classList.toggle('mode-perf', mode === 'perf');
+    document.body.classList.toggle('mode-models', mode === 'models');
     $('tab-hist').classList.toggle('active', mode === 'history');
     $('tab-impact').classList.toggle('active', mode === 'impact');
+    $('tab-perf').classList.toggle('active', mode === 'perf');
+    $('tab-models').classList.toggle('active', mode === 'models');
+    if (mode === 'perf' || mode === 'models') hideHandles();
     if (mode === 'impact') hideHandles();
     $('tab-flow').classList.toggle('active', mode === 'structure');
     $('tab-rel').classList.toggle('active', mode === 'relations');
@@ -3220,6 +3241,12 @@
 
   function showError(title, text) {
     $('progress').hidden = true;
+    if (state.mode === 'perf' || state.mode === 'models') {
+      // Performance Lens and Model Dependencies keep their content; e.g. Show flow without a cross-reference database.
+      toast(`${title || 'Something went wrong'}: ${(text || '').split('\n').filter(Boolean)[0] || ''}`, 'error');
+      return;
+    }
+
     $('state-empty').hidden = true;
     cy.elements().remove();
     state.meta.clear();
@@ -3363,6 +3390,817 @@
   });
   $('finder').addEventListener('mousedown', (e) => { if (e.target === $('finder')) closeFinder(); });
 
+  // ---------- performance lens ----------
+  // A static, read-only review of one model (or the active project's elements): every finding shows its evidence, the
+  // likely consequence, a next step and how to verify it. A trace (Xora trace CSV) adds observed timings; observed
+  // activity is shown next to a finding only when the trace method resolves to the finding's method.
+  const PERF_CATEGORIES = ['Index coverage', 'Loops and repeated lookups', 'Record fetch', 'Forms, views and queries'];
+  const LEVELS = ['high', 'medium', 'low'];
+  const LEVEL_TEXT = { high: 'High', medium: 'Medium', low: 'Low' };
+  const RULE_TEXT = {
+    'index-gap': 'No index contains the predicate fields', 'index-leading-key': 'Leading index key not constrained',
+    'select-in-loop': 'Select inside a loop', 'lookup-in-loop': 'Table lookup inside a loop', 'repeated-lookup': 'Repeated lookup',
+    'broad-fetch': 'Broad record fetch', 'form-deep-join': 'Deep join in a form query', 'form-nested-view': 'Nested view',
+    'form-startup-queries': 'Queries at form startup', 'form-unconstrained-root': 'Unconstrained root data source',
+    'form-display-method': 'Grid display method queries per row', 'form-repeated-query': 'Repeated query execution',
+  };
+  const GAP_TEXT = { unreadable: 'Unreadable files', unsupported: 'Unsupported patterns', metadata: 'Failed metadata resolutions', dynamic: 'Dynamic queries' };
+  const CHECK_TEXT = { established: 'established', unverified: 'unverified', observed: 'observed' };
+  state.perf = {
+    ctx: null, result: null, trace: null, view: 'findings', scanning: false, importing: false, filter: '',
+    cats: new Set(PERF_CATEGORIES), sev: new Set(LEVELS), conf: new Set(LEVELS), selected: null, gaps: null,
+    hot: 'xpp', sort: 'total', showPreview: true, openTree: new Set(), openSql: new Set(), choice: '',
+  };
+  const ms = (v) => (v == null ? '—' : v >= 100 ? Math.round(v).toLocaleString('en-US') : v >= 10 ? v.toFixed(1) : v.toFixed(2));
+  const num = (v) => (v == null ? '—' : Number(v).toLocaleString('en-US'));
+
+  function enterPerf(view) {
+    closeFinder();
+    $('progress').hidden = true;
+    setMode('perf');
+    if (view) state.perf.view = view;
+    $('crumb-title').textContent = 'Performance Lens';
+    renderNotices([]);
+    $('statusline').textContent = 'Static analysis of installed metadata (read-only)  ·  traces stay local';
+    if (!state.perf.ctx) send({ type: 'perfInit' });
+    renderPerf();
+  }
+
+  function perfModelValue(m) { return m.package + '|' + m.model; }
+
+  function renderPerfSide() {
+    const p = state.perf;
+    const ctx = p.ctx;
+    const project = ctx && ctx.project;
+    const scope = ctx && ctx.scope;
+    $('perf-project').innerHTML = !ctx ? 'Reading the installed models…'
+      : project && project.name
+        ? `Active project <b>${esc(project.name)}</b> (${esc(project.source || '')})<br>model <b>${esc(project.model || '(none)')}</b>${scope && scope.problem ? `<br><span class="warn">${esc(scope.problem)}</span>` : ''}`
+        : `<span class="warn">${esc((scope && scope.problem) || (project && project.problem) || 'No active Dynamics 365 project.')}</span>`;
+
+    const select = $('perf-model');
+    if (ctx && select.dataset.filled !== '1') {
+      const activeLabel = scope && scope.model ? `Active project's model: ${scope.model}` : 'Choose a model…';
+      const custom = ctx.models.filter((m) => m.custom);
+      const microsoft = ctx.models.filter((m) => !m.custom);
+      const option = (m) => `<option value="${esc(perfModelValue(m))}">${esc(m.model)}${m.package !== m.model ? ` (${esc(m.package)})` : ''}${m.test ? ' · test' : ''}</option>`;
+      select.innerHTML = `<option value="">${esc(activeLabel)}</option>` +
+        (custom.length ? `<optgroup label="Custom models">${custom.map(option).join('')}</optgroup>` : '') +
+        (microsoft.length ? `<optgroup label="Microsoft models">${microsoft.map(option).join('')}</optgroup>` : '');
+      select.value = p.choice || '';
+      select.dataset.filled = '1';
+    }
+
+    const hasProject = !!(project && project.name && project.model);
+    $('perf-scope-project').disabled = !hasProject;
+    $('perf-scope-project').closest('label').classList.toggle('disabled', !hasProject);
+    if (!hasProject && $('perf-scope-project').checked) $('perf-scope-model').checked = true;
+    const chosen = select.value ? select.value.split('|') : null;
+    const target = chosen ? chosen[1] : scope && scope.model;
+    const projectOnly = $('perf-scope-project').checked;
+    const note = $('perf-scope-note');
+    note.classList.toggle('warn', !target && !!ctx);
+    note.textContent = !ctx ? '' : !target ? 'Select a model to scan.'
+      : projectOnly ? `Scans the ${num(project.elements)} elements of project ${project.name} in model ${project.model}; other code in the model is not reviewed.`
+        : `Scans all code and forms of model ${target}${chosen ? ` (package ${chosen[0]})` : ''}, including its extensions of standard elements. Standard metadata is read to resolve tables, indexes, views and queries.`;
+    $('perf-scan').disabled = p.scanning || !ctx || (!target && !projectOnly);
+    $('perf-cancel').hidden = !p.scanning;
+    $('perf-view-findings').classList.toggle('on', p.view === 'findings');
+    $('perf-view-trace').classList.toggle('on', p.view === 'trace');
+    $('perf-filters').hidden = p.view !== 'findings';
+    renderPerfChips();
+    renderPerfCoverage();
+  }
+
+  function renderPerfChips() {
+    const p = state.perf;
+    const findings = (p.result && p.result.findings) || [];
+    const count = (key, value) => findings.filter((f) => f[key] === value).length;
+    $('perf-cat').innerHTML = PERF_CATEGORIES.map((c) => `<button data-chip="cats" data-v="${esc(c)}" class="${p.cats.has(c) ? 'on' : ''}">${esc(c)}<span class="n">${count('category', c)}</span></button>`).join('');
+    $('perf-sev').innerHTML = LEVELS.map((l) => `<button data-chip="sev" data-v="${l}" class="${p.sev.has(l) ? 'on' : ''}" title="Severity: how much it may cost if real">Severity ${LEVEL_TEXT[l]}<span class="n">${count('severity', l)}</span></button>`).join('');
+    $('perf-conf').innerHTML = LEVELS.map((l) => `<button data-chip="conf" data-v="${l}" class="${p.conf.has(l) ? 'on' : ''}" title="Confidence: how sure the scanner is that the pattern is there">Confidence ${LEVEL_TEXT[l]}<span class="n">${count('confidence', l)}</span></button>`).join('');
+    const previews = findings.filter((f) => f.preview).length;
+    $('perf-preview').innerHTML = `<button data-chip="preview" class="${p.showPreview ? 'on' : ''}" title="Preview rules are heuristics with weaker evidence (code can change what runs at form startup; callers can add dynamic links)">Include preview rules<span class="n">${previews}</span></button>`;
+  }
+
+  function renderPerfCoverage() {
+    const r = state.perf.result;
+    const box = $('perf-coverage');
+    if (!r || r.error) {
+      box.innerHTML = '';
+      return;
+    }
+
+    const kinds = Object.keys(GAP_TEXT).map((k) => [k, (r.gaps || []).filter((g) => g.kind === k).length]);
+    box.innerHTML = `<div class="perf-label">Coverage</div><div class="cov">
+      <span>Files scanned</span><b>${num(r.files)}</b>
+      <span>Methods</span><b>${num(r.methods)}</b>
+      <span>Selects analysed</span><b>${num(r.selectsAnalyzed)} / ${num(r.selects)}</b>
+      <span>Forms</span><b>${num(r.forms)}</b>
+      ${kinds.map(([k, n]) => `<span>${n ? `<a data-gaps="${k}">${esc(GAP_TEXT[k])}</a>` : esc(GAP_TEXT[k])}</span><b class="${n && k !== 'dynamic' ? 'warn' : ''}">${num(n)}</b>`).join('')}
+      ${r.gapsOmitted ? `<span class="warn">Gaps not listed</span><b class="warn">${num(r.gapsOmitted)}</b>` : ''}
+    </div>`;
+  }
+
+  function perfVisible() {
+    const p = state.perf;
+    const q = p.filter.toLowerCase();
+    return ((p.result && p.result.findings) || []).filter((f) => p.cats.has(f.category) && p.sev.has(f.severity) && p.conf.has(f.confidence) && (p.showPreview || !f.preview) &&
+      (!q || [f.title, f.elementName, f.method, f.rule, (f.evidence || []).join(' ')].join(' ').toLowerCase().includes(q)));
+  }
+
+  const findingWhere = (f) => {
+    const method = f.method ? shortMethod(f.method) : f.extension || f.elementName;
+    return `${method}${f.line ? `, line ${f.line}` : ''}`;
+  };
+
+  function shortMethod(id) {
+    const parts = (id || '').split('/').filter(Boolean);
+    if (parts.length < 4) return parts[1] || id;
+    const owner = parts.length > 4 ? `${parts[1]} › ${parts[parts.length - 3]}` : parts[1];
+    return `${owner}.${parts[parts.length - 1]}`;
+  }
+
+  function renderPerf() {
+    if (state.mode !== 'perf') return;
+    renderPerfSide();
+    if (state.perf.view === 'trace') renderTrace();
+    else renderFindings();
+  }
+
+  function perfIntro() {
+    return `<div class="perf-intro"><h3>Review a model before it reaches production</h3>
+      Confirm the scope on the left and choose <b>Scan</b>. Xora reads the model's X++ and form metadata (read-only, no runtime trace needed) and reports:
+      <ul>
+        <li><b>Index coverage</b> of static selects in find/exist and other methods: predicate fields against the ordered keys of declared table and table-extension indexes.</li>
+        <li><b>Selects and table lookups inside loops</b>, repeated lookups and broad record fetches the source establishes.</li>
+        <li><b>Form, view and query structure</b>: the path form → data source → view/query → tables, deep joins, nested views, startup queries and grid display methods that query per row.</li>
+      </ul>
+      Each finding has its evidence, a likely consequence, a next step and how to verify it. Severity (cost if real) and confidence (how sure the pattern is there) are separate.
+      What the scanner cannot understand (dynamic queries, OR conditions, missing metadata) is listed under Coverage, never guessed.
+      Use <b>Trace</b> to import observed timings.</div>`;
+  }
+
+  function renderFindings() {
+    const p = state.perf;
+    const r = p.result;
+    if (!r) {
+      $('perf-head').innerHTML = '<div class="line1"><span class="title">Findings</span></div>';
+      $('perf-body').innerHTML = p.scanning ? '<div class="empty">Scanning…</div>' : perfIntro();
+      return;
+    }
+
+    if (r.error) {
+      $('perf-head').innerHTML = '<div class="line1"><span class="title">Findings</span></div>';
+      $('perf-body').innerHTML = `<div class="empty">${esc(r.error)}${r.needsModel ? '<br><br>Choose a model in the list on the left, then Scan.' : ''}</div>`;
+      return;
+    }
+
+    const visible = perfVisible();
+    const all = r.findings || [];
+    $('perf-head').innerHTML = `
+      <div class="line1"><span class="k">${r.projectOnly ? 'project' : 'model'}</span><span class="title">${esc(r.scopeText)}</span></div>
+      <div class="imp-sum">
+        <span class="stat"><b>${num(all.length)}${r.truncated ? '+' : ''}</b>findings</span>
+        <span class="stat"><b style="color:var(--error)">${num(all.filter((f) => f.severity === 'high').length)}</b>high severity</span>
+        <span class="stat"><b>${num(all.filter((f) => f.confidence === 'high').length)}</b>high confidence</span>
+        ${all.some((f) => f.observed) ? `<span class="stat"><b style="color:var(--handler)">${num(all.filter((f) => f.observed).length)}</b>observed in trace</span>` : ''}
+        <span class="stat"><b>${num(r.elapsedMs)}</b>ms</span>
+      </div>
+      <div class="imp-tools">
+        <button data-perf="copy" title="Copy the filtered findings as Markdown (for a pull request or team discussion)">Copy report (Markdown)</button>
+        <button data-perf="gaps" class="${p.gaps ? 'on' : ''}" title="Where coverage is partial">Coverage gaps · ${num((r.gaps || []).length)}</button>
+        <span class="grow"></span>
+        <span class="hist-title">${visible.length === all.length ? '' : `${num(visible.length)} of ${num(all.length)} shown`}</span>
+      </div>`;
+
+    if (p.gaps) {
+      renderGaps();
+      return;
+    }
+
+    if (r.cancelled) {
+      renderNotices([{ level: 'warning', text: 'The scan was cancelled; the findings cover only the files scanned before that.' }]);
+    }
+
+    if (!all.length) {
+      $('perf-body').innerHTML = `<div class="empty">No findings in ${esc(r.scopeText)}.<br>Check Coverage on the left for what could not be analysed.</div>`;
+      return;
+    }
+
+    if (!visible.length) {
+      $('perf-body').innerHTML = '<div class="empty">No finding matches the filters.</div>';
+      return;
+    }
+
+    let html = '';
+    for (const category of PERF_CATEGORIES) {
+      const list = visible.filter((f) => f.category === category);
+      if (!list.length) continue;
+      html += `<h4>${esc(category)} · ${list.length}</h4><ul class="imp-list perf-list">${list.slice(0, 400).map(findingRow).join('')}</ul>`;
+      if (list.length > 400) html += `<div class="empty">${list.length - 400} more — narrow the filters to see them.</div>`;
+    }
+
+    $('perf-body').innerHTML = html + `<div class="imp-foot">Static analysis of installed metadata: findings are candidates to investigate, not proof of slowness.
+      Declared index coverage comes from table and table-extension metadata; whether an index exists physically and whether SQL Server uses it is unverified until a plan or trace shows it.
+      Xora never changes code, metadata or the database.</div>`;
+  }
+
+  function findingRow(f) {
+    const active = state.perf.selected === f.id;
+    return `<li class="row${active ? ' active' : ''}" data-fid="${esc(f.id)}"><span class="sev ${f.severity}" title="Severity">${LEVEL_TEXT[f.severity]}</span>
+      <span class="nm">${esc(f.title)}</span>
+      <span class="meta">${f.preview ? '<span class="pv" title="Preview rule: a heuristic with weaker evidence">Preview</span>' : ''}${f.observed ? '<span class="obs" title="Observed in the imported trace">● trace</span>' : ''}<span class="conf ${f.confidence}" title="Confidence">${LEVEL_TEXT[f.confidence]} confidence</span></span>
+      <span class="sub">${esc(RULE_TEXT[f.rule] || f.rule)} · ${esc(findingWhere(f))}${f.extension ? ` · extension ${esc(f.extension)}` : ''} · ${esc(f.model)}</span>
+      ${active ? findingDetail(f) : ''}</li>`;
+  }
+
+  function findingDetail(f) {
+    const list = (items) => `<ul>${items.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`;
+    const designer = f.extension ? '/FormExtensions/' + f.extension : f.element;
+    const designerLabel = /^\/Classes\//.test(designer || '') ? 'Open class' : 'Open designer';
+    return `<div class="perf-detail">
+      ${f.preview ? '<div class="pvnote">Preview rule: a heuristic with weaker evidence than the other rules. Treat it as a pointer for review and confirm with a trace before acting.</div>' : ''}<h5>Evidence</h5>${list(f.evidence || [])}
+      ${f.path && f.path.length ? `<h5>Query path</h5><pre class="path">${esc(f.path.join('\n'))}</pre>` : ''}
+      ${f.closestIndexes && f.closestIndexes.length ? `<h5>Closest declared indexes</h5>${list(f.closestIndexes)}` : ''}
+      ${f.candidateKey ? `<h5>Candidate key order to evaluate</h5><div>${esc(f.candidateKey)}</div>` : ''}
+      <h5>Likely consequence</h5><div>${esc(f.consequence)}</div>
+      <h5>Next step</h5><div>${esc(f.next)}</div>
+      <h5>How to verify</h5><div>${esc(f.validation)}</div>
+      ${f.checks && f.checks.length ? `<h5>What is established</h5><div class="checks">${f.checks.map((c) => `<span>${esc(c.aspect)}</span><span class="st ${c.status}">${esc(CHECK_TEXT[c.status] || c.status)}</span><span>${esc(c.text)}</span>`).join('')}</div>` : ''}
+      ${f.observed ? `<h5>Observed in the trace</h5><div class="observed"><b>${esc(f.observed.name)}</b>: ${num(f.observed.count)} calls, ${ms(f.observed.totalMs)} ms total, ${ms(f.observed.avgMs)} ms average${f.observed.maxMs != null ? `, ${ms(f.observed.maxMs)} ms max` : ''}.
+        This shows the method ran and how long it took (inclusive); it does not show that this finding is the cause or that a fix would help.</div>` : ''}
+      <div class="buttons">
+        ${f.method ? '<button data-fact="source" title="Open the X++ source at this line (Enter)">Open source</button>' : ''}
+        ${designer ? `<button data-fact="designer">${designerLabel}</button>` : ''}
+        ${f.method ? '<button data-fact="flow" title="Open the Flow of this method (needs the cross-reference database)">Show flow</button>' : ''}
+        <button data-fact="copy">Copy as Markdown</button>
+      </div></div>`;
+  }
+
+  function renderGaps() {
+    const r = state.perf.result;
+    const kind = state.perf.gaps;
+    const gaps = (r.gaps || []).filter((g) => kind === 'all' || g.kind === kind);
+    const tabs = ['all', ...Object.keys(GAP_TEXT)].map((k) => `<button data-gapkind="${k}" class="${k === kind ? 'on' : ''}">${k === 'all' ? 'All' : esc(GAP_TEXT[k])} · ${(r.gaps || []).filter((g) => k === 'all' || g.kind === k).length}</button>`).join('');
+    $('perf-body').innerHTML = `<div class="chips" style="margin:4px 0 10px">${tabs}</div>
+      <div class="note" style="font-size:11px;color:var(--text-muted);margin-bottom:8px">Where the scan could not see everything. These are not findings; they show where coverage is partial.</div>
+      <ul class="gap-list">${gaps.slice(0, 1000).map((g) => `<li><span class="k">${esc(g.kind)}</span><span>${g.method || g.element ? `<a data-gopen="${esc(g.method || g.element)}" data-goff="${g.line || ''}">${esc(g.method ? shortMethod(g.method) : g.element)}${g.line ? `, line ${g.line}` : ''}</a> — ` : ''}${esc(g.detail)}</span></li>`).join('')}</ul>`;
+  }
+
+  function findingMarkdown(f) {
+    const lines = [`### [${LEVEL_TEXT[f.severity]} severity · ${LEVEL_TEXT[f.confidence]} confidence] ${f.title}`, '',
+      `- **Rule:** ${RULE_TEXT[f.rule] || f.rule} (\`${f.rule}\`, ${f.category})${f.preview ? ' — preview rule (heuristic, weaker evidence)' : ''}`,
+      `- **Where:** \`${findingWhere(f)}\`${f.extension ? ` (extension \`${f.extension}\`)` : ''}, model ${f.model}`,
+      '- **Evidence:**', ...(f.evidence || []).map((e) => `  - ${e}`)];
+    if (f.path && f.path.length) lines.push('- **Query path:**', '', '  ```', ...f.path.map((x) => '  ' + x), '  ```', '');
+    if (f.closestIndexes && f.closestIndexes.length) lines.push(`- **Closest declared indexes:** ${f.closestIndexes.join('; ')}`);
+    if (f.candidateKey) lines.push(`- **Candidate key order to evaluate:** ${f.candidateKey}`);
+    lines.push(`- **Likely consequence:** ${f.consequence}`, `- **Next step:** ${f.next}`, `- **How to verify:** ${f.validation}`);
+    if (f.checks && f.checks.length) lines.push(`- **Established / unverified:** ${f.checks.map((c) => `${c.aspect}: ${c.status}`).join('; ')}`);
+    if (f.observed) lines.push(`- **Observed in trace:** ${f.observed.name}: ${f.observed.count} calls, ${ms(f.observed.totalMs)} ms total, ${ms(f.observed.avgMs)} ms avg (activity only, not proof of cause)`);
+    return lines.join('\n');
+  }
+
+  function copyPerfReport() {
+    const r = state.perf.result;
+    const visible = perfVisible();
+    const p = state.perf;
+    const header = [`# Performance Lens: ${r.scopeText}`, '',
+      `Static review by Xora of installed metadata (${num(r.files)} files, ${num(r.methods)} methods, ${num(r.selectsAnalyzed)}/${num(r.selects)} selects analysed, ${num(r.forms)} forms). ` +
+      'Findings are candidates for investigation; physical index presence and optimizer usage are unverified unless a trace or plan shows them.',
+      `Filters: ${[...p.cats].join(', ')}; severity ${[...p.sev].join('/')}; confidence ${[...p.conf].join('/')}${p.filter ? `; text "${p.filter}"` : ''}. ${visible.length} of ${(r.findings || []).length} findings.`, ''];
+    copyText(header.concat(visible.map(findingMarkdown).join('\n\n')).join('\n'), `Copied ${visible.length} finding${visible.length === 1 ? '' : 's'} as Markdown`);
+  }
+
+  function openFinding(f, what) {
+    if (!f) return;
+    if (what === 'designer') send({ type: 'open', id: f.extension ? '/FormExtensions/' + f.extension : f.element, module: f.package || undefined });
+    else if (what === 'flow') send({ type: 'focus', id: f.method, view: 'structure' });
+    else if (what === 'copy') copyText(findingMarkdown(f), 'Copied the finding as Markdown');
+    else if (f.method) send({ type: 'open', id: f.method, module: f.package || undefined, lineOffset: f.lineOffset > 0 ? f.lineOffset : undefined });
+    else send({ type: 'open', id: f.extension ? '/FormExtensions/' + f.extension : f.element, module: f.package || undefined });
+  }
+
+  function selectFinding(id, toggle) {
+    const p = state.perf;
+    p.selected = toggle && p.selected === id ? null : id;
+    renderFindings();
+    const row = $('perf-body').querySelector('li.row.active');
+    if (row) row.scrollIntoView({ block: 'nearest' });
+  }
+
+  function moveFinding(delta) {
+    const rows = [...$('perf-body').querySelectorAll('li.row')];
+    if (!rows.length) return;
+    const index = rows.findIndex((r) => r.classList.contains('active'));
+    const next = rows[Math.max(0, Math.min(rows.length - 1, index < 0 ? 0 : index + delta))];
+    if (next) selectFinding(next.dataset.fid, false);
+  }
+
+  const findingById = (id) => ((state.perf.result && state.perf.result.findings) || []).find((f) => f.id === id);
+
+  function startScan() {
+    const p = state.perf;
+    const chosen = $('perf-model').value ? $('perf-model').value.split('|') : null;
+    p.scanning = true;
+    p.selected = null;
+    p.gaps = null;
+    p.view = 'findings';
+    send({ type: 'perfScan', package: chosen ? chosen[0] : undefined, model: chosen ? chosen[1] : undefined, projectOnly: $('perf-scope-project').checked });
+    $('perf-progress').hidden = false;
+    $('perf-bar').style.width = '0%';
+    $('perf-progress-text').textContent = 'Starting…';
+    renderPerf();
+  }
+
+  function applyPerfProgress(msg) {
+    const p = state.perf;
+    p.scanning = true;
+    $('perf-progress').hidden = false;
+    const pct = msg.total ? Math.round((msg.done / msg.total) * 100) : 0;
+    $('perf-bar').style.width = pct + '%';
+    $('perf-progress-text').textContent = msg.total ? `${num(msg.done)} / ${num(msg.total)} files${msg.current ? ' · ' + msg.current : ''}` : 'Collecting files…';
+    $('perf-scan').disabled = true;
+    $('perf-cancel').hidden = false;
+  }
+
+  function applyPerfResult(msg) {
+    const p = state.perf;
+    p.scanning = false;
+    p.result = msg;
+    p.selected = null;
+    $('perf-progress').hidden = true;
+    if (msg.scope && msg.scope.model && !msg.error) {
+      // The scope controls follow the result on screen (also when a command started the scan).
+      p.choice = msg.scope.source === 'explicit' ? msg.scope.package + '|' + msg.scope.model : '';
+      if ($('perf-model').dataset.filled === '1') $('perf-model').value = p.choice;
+      $('perf-scope-project').checked = !!msg.projectOnly;
+      $('perf-scope-model').checked = !msg.projectOnly;
+    }
+    if (msg.scope && msg.scope.model && !msg.error && p.ctx) {
+      $('statusline').textContent = `${msg.scopeText}  ·  ${num((msg.findings || []).length)} findings  ·  ${num(msg.elapsedMs)} ms  ·  static analysis (read-only)`;
+    }
+
+    if (state.mode !== 'perf') enterPerf('findings');
+    else renderPerf();
+  }
+
+  // ----- trace -----
+  function renderTrace() {
+    const p = state.perf;
+    const t = p.trace;
+    const tools = `<div class="imp-tools">
+        <button data-trace="import" class="primary" title="Import a Xora trace CSV (UTF-8)">Import trace…</button>
+        <button data-trace="sample" title="Import the bundled, sanitized sample">Open sample</button>
+        ${p.importing ? '<button data-trace="cancel">Cancel</button>' : ''}
+        <span class="grow"></span>
+        ${t && !t.error ? `<span class="hist-title">${esc(t.file)}</span>` : ''}
+      </div>`;
+    if (!t || t.error) {
+      $('perf-head').innerHTML = `<div class="line1"><span class="title">Trace</span><span class="pv" title="The Trace Parser native export format could not be verified; Xora imports a documented CSV">Preview</span></div>${tools}`;
+      $('perf-body').innerHTML = (t && t.error ? `<div class="notice error" style="position:static;transform:none;margin:8px 0">${esc(t.file ? t.file + ': ' : '')}${esc(t.error)}</div>` : '') +
+        (p.importing ? '<div class="empty">Importing…</div>' : traceIntro());
+      return;
+    }
+
+    const resolved = t.xpp.filter((h) => h.resolution && h.resolution.status === 'resolved').length;
+    const ambiguous = t.xpp.filter((h) => h.resolution && h.resolution.status === 'ambiguous').length;
+    $('perf-head').innerHTML = `<div class="line1"><span class="k">${esc(t.format)}</span><span class="pv" title="The Trace Parser native export format could not be verified; Xora imports a documented CSV">Preview</span><span class="title">${esc(t.file)}${t.sample ? ' (sample)' : ''}</span></div>
+      <div class="imp-sum">
+        <span class="stat"><b>${num(t.rows)}</b>rows${t.skipped ? ` (${num(t.skipped)} skipped)` : ''}</span>
+        <span class="stat"><b>${num(t.events)}</b>${t.preAggregated ? 'calls in pre-aggregated rows' : 'individual events'}</span>
+        <span class="stat"><b>${num(t.xppTotal)}</b>X++ methods · ${resolved} resolved${ambiguous ? `, ${ambiguous} ambiguous` : ''}</span>
+        <span class="stat"><b>${num(t.sqlTotal)}</b>SQL statements · ${ms(t.totalSqlMs)} ms</span>
+        ${state.perf.result && !state.perf.result.error ? `<span class="stat"><b style="color:var(--handler)">${num(t.matched)}</b>findings matched</span>` : ''}
+      </div>${tools}
+      <div class="seg">
+        <button data-hot="xpp" class="${p.hot === 'xpp' ? 'on' : ''}">X++ hotspots · ${num(t.xppTotal)}</button>
+        <button data-hot="sql" class="${p.hot === 'sql' ? 'on' : ''}">SQL hotspots · ${num(t.sqlTotal)}</button>
+        <button data-hot="tree" class="${p.hot === 'tree' ? 'on' : ''}">Call tree</button>
+      </div>`;
+    const units = `<div class="imp-foot" style="margin:0 0 10px">Durations in milliseconds. ${esc((t.units || []).join('; '))}.
+      ${t.preAggregated ? 'Rows are pre-aggregated: durations are totals over Count calls; average = total ÷ count; max only where the file has a Max column.' : 'Each row is one event: count = events with the same name; total and max are over those events; average = total ÷ count.'}
+      Total is inclusive (includes called methods and SQL)${t.hasExclusive ? '; Excl. is exclusive time' : '; the file has no exclusive column'}. Trace content stays on this machine.</div>` +
+      (t.warnings && t.warnings.length ? `<div class="notice warning" style="position:static;transform:none;margin:0 0 10px"><span>${t.warnings.slice(0, 6).map(esc).join('<br>')}${t.warnings.length > 6 ? `<br>… ${t.warnings.length - 6} more` : ''}</span></div>` : '');
+    if (p.hot === 'tree') {
+      $('perf-body').innerHTML = units + (t.callTree && t.callTree.length ? `<ul class="tree root">${t.callTree.map((n, i) => treeNode(n, 't' + i)).join('')}</ul>` : `<div class="empty">${esc(t.callTreeNote || 'No call tree.')}</div>`);
+      return;
+    }
+
+    const list = (p.hot === 'xpp' ? t.xpp : t.sql).slice().sort((a, b) => (p.sort === 'count' ? b.count - a.count : b.totalMs - a.totalMs));
+    const sortHead = (key, label) => `<th class="sort${p.sort === key ? ' on' : ''}" data-sort="${key}" title="Sort by ${label.toLowerCase()}">${label}${p.sort === key ? ' ▾' : ''}</th>`;
+    const head = `<tr><th class="l">${p.hot === 'xpp' ? 'X++ method (as in the trace)' : 'SQL statement'}</th>${sortHead('count', 'Count')}${sortHead('total', 'Total ms')}<th>Avg ms</th><th>Max ms</th>${t.hasExclusive ? '<th>Excl. ms</th>' : ''}</tr>`;
+    const rows = list.map((h, i) => {
+      const r = p.hot === 'xpp' ? h.resolution : h.callerResolution;
+      const res = r ? `<span class="res ${r.status}" title="${esc(r.status === 'resolved' ? r.method : r.status === 'ambiguous' ? 'Candidates: ' + (r.candidates || []).join(', ') : r.reason || '')}">${esc(r.status)}</span>` : '';
+      const acts = r && r.status === 'resolved' ? `<span class="acts"><button data-hopen="${esc(r.method)}">Open</button><button data-hflow="${esc(r.method)}">Show flow</button></span>` : '';
+      const label = p.hot === 'xpp'
+        ? `<span class="nm">${esc(h.name)}</span>${res}${acts}`
+        : `<span class="sql" data-sql="${i}">${esc(h.name)}</span>${h.callers && h.callers.length ? `<span class="sub">Called from ${esc(h.callers.join(', '))}${res}${acts}</span>` : '<span class="sub">Caller not in the input</span>'}`;
+      return `<tr class="${p.openSql.has(i) && p.hot === 'sql' ? 'open' : ''}"><td class="l">${label}</td><td>${num(h.count)}</td><td>${ms(h.totalMs)}</td><td>${ms(h.avgMs)}</td><td>${ms(h.maxMs)}</td>${t.hasExclusive ? `<td>${ms(h.exclusiveMs)}</td>` : ''}</tr>`;
+    }).join('');
+    const total = p.hot === 'xpp' ? t.xppTotal : t.sqlTotal;
+    $('perf-body').innerHTML = units + `<table class="hot">${head}${rows}</table>${total > list.length ? `<div class="empty">Showing the top ${list.length} of ${num(total)}.</div>` : ''}`;
+  }
+
+  function treeNode(n, key) {
+    const open = state.perf.openTree.has(key);
+    const kids = n.children || [];
+    return `<li><div class="tn" data-tree="${key}" ${n.method ? `data-tmethod="${esc(n.method)}"` : ''}>
+      <span class="chev">${kids.length ? (open ? '▾' : '▸') : ''}</span>
+      <span class="nm ${n.kind === 'SQL' ? 'sqlk' : ''}">${n.kind === 'SQL' ? 'SQL ' : ''}${esc(n.name.length > 160 ? n.name.slice(0, 159) + '…' : n.name)}</span>
+      <span class="t">${n.count > 1 ? `${num(n.count)}× · ` : ''}${ms(n.inclusiveMs)} ms${n.exclusiveMs != null ? ` (excl. ${ms(n.exclusiveMs)})` : ''}</span></div>
+      ${open && kids.length ? `<ul class="tree">${kids.map((c, i) => treeNode(c, key + '.' + i)).join('')}${n.more ? `<li class="empty">+${n.more} more</li>` : ''}</ul>` : ''}</li>`;
+  }
+
+  function traceIntro() {
+    return `<div class="perf-intro"><h3>Import a runtime trace <span class="pv">Preview</span></h3>
+      Static findings say what <i>can</i> be slow; a trace shows what <i>was</i> slow. Xora imports <b>Xora trace CSV v1</b>: UTF-8, comma-separated, one header row.
+      <ul>
+        <li>Required columns: <b>Type</b> (<code>X++</code> or <code>SQL</code>), <b>Name</b> (method such as <code>CustTable::find</code>, or the SQL text) and <b>InclusiveMs</b> (or InclusiveUs, DurationMs, DurationUs).</li>
+        <li>Optional: <b>ExclusiveMs</b>, <b>MaxMs</b>, <b>Count</b> (rows are then pre-aggregated), <b>Statement</b>, <b>Caller</b> (X++ method that ran a SQL row), <b>CallId</b> and <b>ParentId</b> (call tree).</li>
+      </ul>
+      Prepare it from Trace Parser (copy or export the X++ and SQL grids and keep these columns) or from any tool that can produce them. See the Xora README for details.
+      Use <b>Open sample</b> to see the format. The file is read locally and never sent anywhere.</div>`;
+  }
+
+  function applyTraceResult(msg) {
+    const p = state.perf;
+    p.importing = false;
+    p.trace = msg;
+    p.openTree = new Set(msg.callTree && msg.callTree.length ? ['t0'] : []);
+    p.openSql = new Set();
+    p.view = 'trace';
+    if (state.mode !== 'perf') enterPerf('trace');
+    else renderPerf();
+  }
+
+  function applyPerfObserved(msg) {
+    const findings = (state.perf.result && state.perf.result.findings) || [];
+    for (const f of findings) f.observed = (msg.observed || {})[f.id] || null;
+    if (state.perf.view === 'findings') renderPerf();
+  }
+
+  $('perf-scan').addEventListener('click', startScan);
+  $('perf-cancel').addEventListener('click', () => send({ type: 'perfCancel' }));
+  $('perf-model').addEventListener('change', () => { state.perf.choice = $('perf-model').value; if ($('perf-model').value) $('perf-scope-model').checked = true; renderPerfSide(); });
+  $('perf-scope-model').addEventListener('change', renderPerfSide);
+  $('perf-scope-project').addEventListener('change', () => { $('perf-model').value = ''; state.perf.choice = ''; renderPerfSide(); });
+  $('perf-view-findings').addEventListener('click', () => { state.perf.view = 'findings'; renderPerf(); });
+  $('perf-view-trace').addEventListener('click', () => { state.perf.view = 'trace'; renderPerf(); });
+  $('perf-filter').addEventListener('input', () => { state.perf.filter = $('perf-filter').value.trim(); renderFindings(); });
+  $('perf-side').addEventListener('click', (e) => {
+    const chip = e.target.closest('button[data-chip]');
+    if (chip && chip.dataset.chip === 'preview') {
+      state.perf.showPreview = !state.perf.showPreview;
+      renderPerfChips();
+      renderFindings();
+      return;
+    }
+
+    if (chip) {
+      const set = state.perf[chip.dataset.chip];
+      if (set.has(chip.dataset.v)) set.delete(chip.dataset.v); else set.add(chip.dataset.v);
+      renderPerfChips();
+      renderFindings();
+      return;
+    }
+
+    const gaps = e.target.closest('a[data-gaps]');
+    if (gaps) {
+      state.perf.view = 'findings';
+      state.perf.gaps = gaps.dataset.gaps;
+      renderPerf();
+    }
+  });
+  $('perf-head').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    const p = state.perf;
+    if (b.dataset.perf === 'copy') copyPerfReport();
+    else if (b.dataset.perf === 'gaps') { p.gaps = p.gaps ? null : 'all'; renderFindings(); }
+    else if (b.dataset.trace === 'import' || b.dataset.trace === 'sample') { p.importing = true; send({ type: 'traceImport', sample: b.dataset.trace === 'sample' }); renderTrace(); }
+    else if (b.dataset.trace === 'cancel') send({ type: 'traceCancel' });
+    else if (b.dataset.hot) { p.hot = b.dataset.hot; renderTrace(); }
+  });
+  $('perf-body').addEventListener('click', (e) => {
+    const p = state.perf;
+    const gapKind = e.target.closest('button[data-gapkind]');
+    if (gapKind) { p.gaps = gapKind.dataset.gapkind; renderFindings(); return; }
+    const gapOpen = e.target.closest('a[data-gopen]');
+    if (gapOpen) { send({ type: 'open', id: gapOpen.dataset.gopen }); return; }
+    const sort = e.target.closest('th[data-sort]');
+    if (sort) { p.sort = sort.dataset.sort; renderTrace(); return; }
+    const hopen = e.target.closest('button[data-hopen]');
+    if (hopen) { send({ type: 'open', id: hopen.dataset.hopen }); return; }
+    const hflow = e.target.closest('button[data-hflow]');
+    if (hflow) { send({ type: 'focus', id: hflow.dataset.hflow, view: 'structure' }); return; }
+    const sql = e.target.closest('[data-sql]');
+    if (sql) { const i = Number(sql.dataset.sql); if (p.openSql.has(i)) p.openSql.delete(i); else p.openSql.add(i); renderTrace(); return; }
+    const tree = e.target.closest('.tn[data-tree]');
+    if (tree) {
+      if (e.detail > 1 && tree.dataset.tmethod) { send({ type: 'open', id: tree.dataset.tmethod }); return; }
+      if (p.openTree.has(tree.dataset.tree)) p.openTree.delete(tree.dataset.tree); else p.openTree.add(tree.dataset.tree);
+      renderTrace();
+      return;
+    }
+
+    const act = e.target.closest('button[data-fact]');
+    if (act) { openFinding(findingById(p.selected), act.dataset.fact); return; }
+    if (e.target.closest('.perf-detail')) return;
+    const row = e.target.closest('li.row[data-fid]');
+    if (row) selectFinding(row.dataset.fid, true);
+  });
+  $('perf-body').addEventListener('dblclick', (e) => {
+    const row = e.target.closest('li.row[data-fid]');
+    if (row && !e.target.closest('.perf-detail')) openFinding(findingById(row.dataset.fid), 'source');
+  });
+
+  // ---------- model & package dependencies ----------
+  // A bounded graph around one model or package from the installed descriptors. Arrows point from the dependent to what
+  // it depends on (ModuleReferences / ModelReferences). Read-only: nothing here builds, syncs or deploys.
+  state.mg = { items: [], filter: '', selected: null, deps: true, transitive: false, graph: null, focus: null, init: null, problem: null };
+  let mg = null;
+
+  function enterModels() {
+    closeFinder();
+    $('progress').hidden = true;
+    setMode('models');
+    $('crumb-title').textContent = 'Model dependencies';
+    renderNotices([]);
+    $('statusline').textContent = 'Installed model descriptors (read-only)';
+    if (!state.mg.init) send({ type: 'modelInit' });
+    renderModelList();
+    renderModelHead();
+    renderModelDetail();
+    if (mg) { mg.resize(); }
+  }
+
+  function mgStyle() {
+    const c = palette();
+    return [
+      { selector: 'node', style: {
+        shape: 'round-rectangle', 'corner-radius': 8, width: 'data(w)', height: 30, label: 'data(label)', 'text-valign': 'center', 'text-halign': 'center',
+        'font-family': FONT, 'font-size': 11.5, color: c.text, 'background-color': c.nodeFill, 'border-width': 1.5, 'border-color': c.muted,
+      } },
+      { selector: 'node.package', style: { shape: 'rectangle', 'border-width': 2.5, 'font-weight': 600 } },
+      { selector: 'node.custom', style: { 'border-color': c.accent } },
+      { selector: 'node.missing', style: { 'border-color': css('--error'), 'border-style': 'dashed', color: css('--error') } },
+      { selector: 'node.test', style: { 'border-style': 'dotted' } },
+      { selector: 'node.cycle', style: { 'background-color': rgba(css('--error') || '#ef6b6b', c.dark ? 0.16 : 0.10) } },
+      { selector: 'node.center', style: { 'background-color': c.focusFill, color: c.focusText, 'border-width': 3 } },
+      { selector: 'node:selected', style: { 'overlay-color': c.accent, 'overlay-opacity': 0.12, 'overlay-padding': 4 } },
+      { selector: 'edge', style: {
+        width: 1.3, 'line-color': c.faint, 'target-arrow-color': c.faint, 'target-arrow-shape': 'triangle', 'arrow-scale': 0.9, 'curve-style': 'bezier', 'line-opacity': 0.7,
+        label: '', 'font-size': 10, color: c.text, 'text-background-color': c.bg, 'text-background-opacity': 0.9, 'text-background-padding': 2, 'text-rotation': 'autorotate',
+      } },
+      { selector: 'edge.hover, edge:selected', style: { label: 'data(label)', 'line-opacity': 1, 'z-index': 10 } },
+      { selector: 'edge.contains', style: { 'line-style': 'dotted', 'target-arrow-shape': 'none', label: '' } },
+      { selector: 'edge.refmodel', style: { 'line-style': 'dashed' } },
+      { selector: 'edge.cycle', style: { 'line-color': css('--error'), 'target-arrow-color': css('--error'), width: 2 } },
+      { selector: 'edge:selected', style: { 'line-color': c.accent, 'target-arrow-color': c.accent, width: 2.4 } },
+      { selector: 'edge.hover', style: { width: 2.4, 'line-color': c.accent, 'target-arrow-color': c.accent } },
+    ];
+  }
+
+  function ensureModelGraph() {
+    if (mg) return mg;
+    mg = cytoscape({ container: $('mg-cy'), elements: [], minZoom: 0.1, maxZoom: 2.5, wheelSensitivity: 0.3, boxSelectionEnabled: false, selectionType: 'single', autoungrabify: false, style: mgStyle() });
+    mg.on('tap', 'node', (e) => { state.mg.focus = { node: e.target.id() }; renderModelDetail(); });
+    mg.on('tap', 'edge', (e) => { state.mg.focus = { edge: e.target.id() }; renderModelDetail(); });
+    mg.on('dbltap', 'node', (e) => { if (!e.target.hasClass('missing')) selectModel(e.target.id()); });
+    mg.on('tap', (e) => { if (e.target === mg) { state.mg.focus = null; renderModelDetail(); } });
+    mg.on('mouseover', 'edge', (e) => e.target.addClass('hover'));
+    mg.on('mouseout', 'edge', (e) => e.target.removeClass('hover'));
+    mg.on('mouseover', 'node', () => { $('mg-cy').style.cursor = 'pointer'; });
+    mg.on('mouseout', 'node', () => { $('mg-cy').style.cursor = ''; });
+    return mg;
+  }
+
+  function renderModelList() {
+    const s = state.mg;
+    const q = s.filter.toLowerCase();
+    const items = s.items.filter((i) => !q || i.name.toLowerCase().includes(q) || (i.package || '').toLowerCase().includes(q) || (i.display || '').toLowerCase().includes(q));
+    const shown = items.slice(0, 400);
+    $('mg-list').innerHTML = !s.init ? '<li class="cat">Reading model descriptors…</li>'
+      : shown.map((i) => `<li class="part${i.id === s.selected ? ' active' : ''}${i.custom ? ' custom' : ''}" data-mid="${esc(i.id)}" title="${esc(i.kind === 'model' ? `Model ${i.name} in package ${i.package}` : `Package ${i.name}`)}${i.custom ? ' · custom' : ' · Microsoft'}">
+          <span class="badge">${i.kind === 'package' ? 'PKG' : 'MODEL'}</span><span class="nm">${esc(i.name)}${i.kind === 'model' && i.package !== i.name ? ` <span class="ct">${esc(i.package)}</span>` : ''}</span>${i.test ? '<span class="ct">test</span>' : ''}</li>`).join('') +
+        (items.length > shown.length ? `<li class="cat">${items.length - shown.length} more — refine the search</li>` : '') +
+        (s.init && !items.length ? '<li class="cat">No model or package matches.</li>' : '');
+    const active = $('mg-list').querySelector('li.active');
+    if (active) active.scrollIntoView({ block: 'nearest' });
+  }
+
+  function renderModelRoots() {
+    const init = state.mg.init;
+    if (!init) { $('mg-roots').innerHTML = ''; return; }
+    const md = init.metadata || {};
+    const ude = md.kind === 'UnifiedDeveloperExperience';
+    $('mg-roots').innerHTML = `Based on the descriptors installed under ${md.roots && md.roots.length ? md.roots.length : 'no'} metadata folder${(md.roots || []).length === 1 ? '' : 's'} (${esc(md.kind || 'unknown')} configuration), read at ${esc(md.loaded || '')}:
+      ${(md.roots || []).map((r) => `<br><code>${esc(r)}</code>`).join('')}
+      ${(md.missingRoots || []).length ? `<br><span class="warn">Missing: ${(md.missingRoots || []).map(esc).join(', ')}</span>` : ''}
+      ${!(md.roots || []).length ? `<br><span class="warn">No metadata folder was found. ${ude ? 'In UDE, the custom metadata folder and the reference (Microsoft) metadata folder come from the XPPConfig file; check that both exist.' : 'Check PackagesLocalDirectory or set Tools › Options › Xora › Metadata folders override.'}</span>` : ''}
+      ${ude && (md.roots || []).length < 2 ? '<br><span class="warn">UDE: only one metadata folder was found; Microsoft packages in the reference folder may show as not installed.</span>' : ''}
+      ${init.issueCount ? `<br>${num(init.issueCount)} descriptor issue${init.issueCount === 1 ? '' : 's'} (unresolved or ambiguous references, cycles) — select an item to see its flags.` : ''}`;
+  }
+
+  function renderModelHead() {
+    const s = state.mg;
+    const node = s.graph && (s.graph.nodes || []).find((n) => n.id === s.selected);
+    const item = s.items.find((i) => i.id === s.selected);
+    const name = node ? node.name : item ? item.name : null;
+    $('mg-head').innerHTML = `<div class="line1">${name ? `<span class="k">${esc((node || item).kind)}</span><span class="title">${esc(name)}</span>` : '<span class="title">Select a model or package</span>'}
+        ${s.problem ? `<span class="hist-title" style="color:var(--warning)">${esc(s.problem)}</span>` : ''}</div>
+      <div class="imp-tools">
+        <span class="seg"><button data-mg="deps" class="${s.deps ? 'on' : ''}" title="What the selection depends on">Dependencies</button><button data-mg="dependents" class="${s.deps ? '' : 'on'}" title="What depends on the selection">Dependents</button></span>
+        <span class="seg"><button data-mg="direct" class="${s.transitive ? '' : 'on'}">Direct</button><button data-mg="transitive" class="${s.transitive ? 'on' : ''}">Transitive</button></span>
+        <span class="grow"></span>
+        <button data-mg="fit" title="Fit the graph (F)">Fit</button>
+        <button data-mg="refresh" title="Re-read the model descriptors (after installing or changing models)">Refresh</button>
+      </div>
+      <div class="hist-title" style="text-transform:none;letter-spacing:0">Arrows point from a dependent to what it depends on. ${s.deps ? 'Showing what the selection needs to build.' : 'Showing what would need a rebuild if the selection changed.'} Installed metadata only; build, database sync and deployment stay separate.</div>`;
+  }
+
+  function nodeLabel(n) {
+    return n.kind === 'package' ? `${n.name}  [package]` : n.kind === 'missing' ? `${n.name}  (not installed)` : n.name;
+  }
+
+  function loadModelGraph(msg) {
+    const s = state.mg;
+    s.graph = msg;
+    s.focus = { node: msg.selected };
+    const g = ensureModelGraph();
+    const font = `11.5px ${FONT}`;
+    g.elements().remove();
+    g.add((msg.nodes || []).map((n) => ({
+      group: 'nodes',
+      data: { id: n.id, label: nodeLabel(n), w: Math.max(60, Math.ceil(measure(nodeLabel(n), (n.kind === 'package' ? '600 ' : '') + font)) + 26) },
+      classes: [n.kind, n.custom ? 'custom' : '', n.test ? 'test' : '', n.cycle ? 'cycle' : '', n.id === msg.selected ? 'center' : ''].filter(Boolean).join(' '),
+    })));
+    g.add((msg.edges || []).map((e, i) => ({
+      group: 'edges',
+      data: { id: 'e' + i, source: e.source, target: e.target, label: e.kind === 'contains' ? '' : e.kind },
+      classes: [e.kind === 'contains' ? 'contains' : e.kind === 'references model' ? 'refmodel' : 'refs', e.cycle ? 'cycle' : ''].filter(Boolean).join(' '),
+    })));
+    s.deps = msg.dependencies !== false;
+    s.transitive = !!msg.transitive;
+    g.resize();
+    layoutModelGraph(g, msg);
+    g.fit(g.elements(), 30);
+    if (g.zoom() > 1.2) g.zoom({ level: 1.2, renderedPosition: { x: g.width() / 2, y: g.height() / 2 } });
+    renderNotices([...(msg.notices || []).map((t) => ({ level: 'warning', text: t })), ...(msg.cycles || []).slice(0, 3).map((t) => ({ level: 'error', text: 'Cycle: ' + t }))]);
+    const direct = (msg.nodes || []).filter((n) => n.depth === 1).length;
+    $('statusline').textContent = [`${(msg.nodes || []).length} items`, `${direct} ${msg.dependencies ? 'direct dependencies' : 'direct dependents'}`, msg.transitive ? `${msg.depth} levels` : 'direct only',
+      msg.truncated ? `${msg.omitted} not shown` : '', 'installed descriptors (read-only)'].filter(Boolean).join('  ·  ');
+    renderModelHead();
+    renderModelDetail();
+  }
+
+  /**
+   * Levels by distance from the selection, left to right so every arrow points right: dependencies to the right of the
+   * selection, dependents to its left. A level with many items wraps into columns of at most 14, so a model with dozens
+   * of direct references stays readable.
+   */
+  function layoutModelGraph(g, msg) {
+    const PER_COLUMN = 14;
+    const ROW = 40;
+    const GAP_X = 70;
+    const LEVEL_GAP = 150;
+    const levels = new Map();
+    for (const n of msg.nodes || []) {
+      const level = msg.dependencies === false ? -n.depth : n.depth;
+      if (!levels.has(level)) levels.set(level, []);
+      levels.get(level).push(n);
+    }
+
+    const order = (a, b) => (a.id === msg.selected ? -1 : b.id === msg.selected ? 1 : 0) || (a.kind === 'missing') - (b.kind === 'missing') ||
+      (b.custom ? 1 : 0) - (a.custom ? 1 : 0) || (b.cycle ? 1 : 0) - (a.cycle ? 1 : 0) || a.name.localeCompare(b.name);
+    let x = 0;
+    for (const level of [...levels.keys()].sort((a, b) => a - b)) {
+      const list = levels.get(level).sort(order);
+      const columns = Math.ceil(list.length / PER_COLUMN);
+      const rows = Math.min(list.length, PER_COLUMN);
+      for (let c = 0; c < columns; c++) {
+        const column = list.slice(c * PER_COLUMN, (c + 1) * PER_COLUMN);
+        const width = Math.max(...column.map((n) => g.getElementById(n.id).data('w')));
+        column.forEach((n, r) => {
+          const y = (r - (Math.min(column.length, rows) - 1) / 2) * ROW;
+          g.getElementById(n.id).position({ x: x + width / 2, y });
+        });
+        x += width + GAP_X;
+      }
+
+      x += LEVEL_GAP - GAP_X;
+    }
+  }
+
+  function selectModel(id) {
+    const s = state.mg;
+    s.selected = id;
+    s.problem = null;
+    send({ type: 'modelGraph', node: id, dependencies: s.deps, transitive: s.transitive });
+    renderModelList();
+    renderModelHead();
+  }
+
+  function renderModelDetail() {
+    const s = state.mg;
+    const g = s.graph;
+    const box = $('mg-detail');
+    if (!g || !s.focus) {
+      box.innerHTML = '<div class="note">Select a node or a line in the graph. Double-click a node to center the graph on it.</div>';
+      return;
+    }
+
+    if (s.focus.edge) {
+      const index = Number(s.focus.edge.slice(1));
+      const e = (g.edges || [])[index];
+      if (!e) { box.innerHTML = ''; return; }
+      const nameOf = (id) => ((g.nodes || []).find((n) => n.id === id) || { name: id }).name;
+      const what = e.kind === 'contains' ? `Package ${nameOf(e.source)} contains model ${nameOf(e.target)}.`
+        : e.kind === 'depends on' ? `Package ${nameOf(e.source)} depends on package ${nameOf(e.target)}: at least one of its models lists it in ModuleReferences.`
+          : e.kind === 'references model' ? `Model ${nameOf(e.source)} lists model ${nameOf(e.target)} in ModelReferences.`
+            : `Model ${nameOf(e.source)} lists package ${nameOf(e.target)} in ModuleReferences.`;
+      box.innerHTML = `<h4>${esc(e.kind)}${e.cycle ? ' · part of a cycle' : ''}</h4><div class="note">${esc(what)}</div>
+        <h4>Descriptor evidence · ${e.evidenceCount}</h4>
+        <ul class="ev">${(e.evidence || []).map((v) => `<li><b>${esc(v.model)}</b> (package ${esc(v.package)})<br><code>${esc(v.descriptor || '')}</code> · ${esc(v.element)} = <code>${esc(v.value)}</code>
+          ${v.node ? `<div class="buttons"><button data-desc="${esc(v.node)}">Open descriptor</button></div>` : ''}</li>`).join('')}</ul>
+        ${e.evidenceCount > (e.evidence || []).length ? `<div class="note">${e.evidenceCount - e.evidence.length} more entries not listed.</div>` : ''}`;
+      return;
+    }
+
+    const n = (g.nodes || []).find((x) => x.id === s.focus.node);
+    if (!n) { box.innerHTML = ''; return; }
+    const incoming = (g.edges || []).filter((e) => e.target === n.id && e.kind !== 'contains').length;
+    const outgoing = (g.edges || []).filter((e) => e.source === n.id && e.kind !== 'contains').length;
+    box.innerHTML = `<h4>${esc(n.kind === 'missing' ? 'Not installed' : n.kind)}</h4>
+      <div class="kv">
+        <span>Name</span><span>${esc(n.name)}</span>
+        ${n.display && n.display !== n.name ? `<span>Display name</span><span>${esc(n.display)}</span>` : ''}
+        ${n.package && n.kind === 'model' ? `<span>Package</span><span>${esc(n.package)}</span>` : ''}
+        ${n.kind !== 'missing' ? `<span>Publisher</span><span>${esc(n.publisher || '—')}</span><span>Classified as</span><span>${n.custom ? 'Custom' : 'Microsoft'}${n.test ? ', test' : ''}</span>` : ''}
+        ${n.kind === 'model' ? `<span>Layer</span><span>${n.layer}</span>` : ''}
+        ${n.kind === 'package' ? `<span>Models</span><span>${n.models}</span>` : ''}
+        ${n.root ? `<span>Folder</span><span>${esc(n.root)}</span>` : ''}
+        <span>Distance</span><span>${n.depth === 0 ? 'selected' : n.depth + (n.depth === 1 ? ' hop' : ' hops')}</span>
+        <span>Lines shown</span><span>${outgoing} out, ${incoming} in</span>
+      </div>
+      ${(n.flags || []).map((f) => `<div class="flag">${esc(f)}</div>`).join('')}
+      ${n.cycle ? '<div class="flag">Part of a package cycle (see the notices).</div>' : ''}
+      <div class="buttons">
+        ${n.kind !== 'missing' && n.id !== s.selected ? `<button data-center="${esc(n.id)}">Center on this</button>` : ''}
+        ${n.kind !== 'missing' ? `<button data-desc="${esc(n.id)}" title="Open the model descriptor XML in Visual Studio">Open descriptor</button>` : ''}
+        ${n.kind === 'model' ? `<button data-scan="${esc(n.package + '|' + n.name)}" title="Open Performance Lens for this model">Performance Lens</button>` : ''}
+      </div>`;
+  }
+
+  function applyModelInit(msg) {
+    const s = state.mg;
+    s.init = msg;
+    s.items = msg.items || [];
+    if (msg.problem) s.problem = msg.problem;
+    renderModelRoots();
+    if (msg.selected && (msg.requested || !s.selected || msg.reloaded)) selectModel(msg.selected);
+    else if (s.selected && msg.reloaded) selectModel(s.selected);
+    else { renderModelList(); renderModelHead(); }
+    if (msg.reloaded) toast('Model descriptors re-read', 'info');
+    if (!msg.selected && !s.selected) {
+      $('mg-detail').innerHTML = `<div class="note">${esc(msg.problem || (msg.project && msg.project.problem) || 'No active Dynamics 365 project model.')} Search for a model or package on the left.</div>`;
+    }
+  }
+
+  $('mg-filter').addEventListener('input', () => { state.mg.filter = $('mg-filter').value.trim(); renderModelList(); });
+  $('mg-list').addEventListener('click', (e) => {
+    const li = e.target.closest('li[data-mid]');
+    if (li) selectModel(li.dataset.mid);
+  });
+  $('mg-head').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-mg]');
+    if (!b) return;
+    const s = state.mg;
+    const action = b.dataset.mg;
+    if (action === 'refresh') { send({ type: 'modelRefresh' }); return; }
+    if (action === 'fit') { if (mg) mg.fit(mg.elements(), 30); return; }
+    if (action === 'deps' || action === 'dependents') s.deps = action === 'deps';
+    if (action === 'direct' || action === 'transitive') s.transitive = action === 'transitive';
+    if (s.selected) selectModel(s.selected);
+    else renderModelHead();
+  });
+  $('mg-detail').addEventListener('click', (e) => {
+    const desc = e.target.closest('button[data-desc]');
+    if (desc) { send({ type: 'openDescriptor', node: desc.dataset.desc }); return; }
+    const center = e.target.closest('button[data-center]');
+    if (center) { selectModel(center.dataset.center); return; }
+    const scan = e.target.closest('button[data-scan]');
+    if (scan) {
+      state.perf.choice = scan.dataset.scan;
+      $('perf-model').value = scan.dataset.scan;
+      $('perf-scope-model').checked = true;
+      enterPerf('findings');
+    }
+  });
+
   // ---------- toolbar & keyboard ----------
   function back() {
     // From History, Back returns to the view shown before it.
@@ -3454,6 +4292,10 @@
     else if (state.mode !== 'structure') toggleStructure();
   });
   $('tab-rel').addEventListener('click', enterRelations);
+  $('link-empty-perf').addEventListener('click', (e) => { e.preventDefault(); enterPerf(); });
+  $('link-empty-models').addEventListener('click', (e) => { e.preventDefault(); enterModels(); });
+  $('tab-perf').addEventListener('click', () => { if (state.mode !== 'perf') enterPerf(); });
+  $('tab-models').addEventListener('click', () => { if (state.mode !== 'models') enterModels(); });
   $('btn-snapshot').addEventListener('click', copySnapshot);
   $('btn-panel').addEventListener('click', () => togglePanel());
   $('btn-retry').addEventListener('click', () => {
@@ -3490,6 +4332,24 @@
       else if (e.key === 'i' || e.key === 'I') setDiffOption('diffLayout', state.diffLayout === 'inline' ? 'split' : 'inline');
       else if (e.key === 'Backspace' || (e.key === 'ArrowLeft' && e.altKey)) back();
       else if (e.key === 'p' || e.key === 'P') toast('Copy as image is for the maps; use Copy hash or select text in History.', 'info');
+      return;
+    }
+
+    if (state.mode === 'perf') {
+      const p = state.perf;
+      if (p.view === 'findings' && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); moveFinding(e.key === 'ArrowDown' ? 1 : -1); }
+      else if (e.key === 'Enter' && p.selected) openFinding(findingById(p.selected), 'source');
+      else if (e.key === 'Escape' && p.selected) selectFinding(null);
+      else if (e.key === '/') { e.preventDefault(); $('perf-filter').focus(); }
+      else if (e.key === 't' || e.key === 'T') { p.view = p.view === 'trace' ? 'findings' : 'trace'; renderPerf(); }
+      else if (e.key === 'Backspace' || (e.key === 'ArrowLeft' && e.altKey)) back();
+      return;
+    }
+
+    if (state.mode === 'models') {
+      if (e.key === '/') { e.preventDefault(); $('mg-filter').focus(); }
+      else if ((e.key === 'f' || e.key === 'F') && mg) mg.fit(mg.elements(), 30);
+      else if (e.key === 'Backspace' || (e.key === 'ArrowLeft' && e.altKey)) back();
       return;
     }
 
@@ -3637,6 +4497,38 @@
       case 'openEdge': {
         const edge = cy.getElementById(id).connectedEdges().filter((e) => e.source().id() === id && e.data('line') > 0)[0];
         if (edge) { openEdge(edge); report('openEdge ' + edge.id()); } else report('no outgoing edge with a line for ' + id);
+        break;
+      }
+      case 'perf': { // reports the Performance Lens state: findings by rule, gaps, trace
+        const r = state.perf.result;
+        const t = state.perf.trace;
+        const rules = r && r.findings ? [...new Set(r.findings.map((f) => f.rule))].map((rule) => `${rule}=${r.findings.filter((f) => f.rule === rule).length}`).join(',') : '-';
+        report(`perf mode=${state.mode} view=${state.perf.view} scanning=${state.perf.scanning} scope=${r ? r.scopeText || r.error : '-'} findings=${r && r.findings ? r.findings.length : 0} [${rules}] gaps=${r && r.gaps ? r.gaps.length : 0} ` +
+          `trace=${t ? (t.error || `${t.file} xpp=${t.xppTotal} sql=${t.sqlTotal} matched=${t.matched}`) : '-'} project=${state.perf.ctx && state.perf.ctx.project ? state.perf.ctx.project.name + '/' + state.perf.ctx.project.model : '-'}`);
+        break;
+      }
+      case 'perfopen': { // selects the first finding of a rule (arg) and opens its source
+        const f = ((state.perf.result && state.perf.result.findings) || []).find((x) => !msg.arg || x.rule === msg.arg);
+        if (f) { selectFinding(f.id); openFinding(f, id === 'designer' ? 'designer' : 'source'); report(`perfopen ${f.id} ${f.rule} ${f.method || f.element} offset=${f.lineOffset}`); } else report('perfopen: no finding');
+        break;
+      }
+      case 'perfscan': // presses Scan with the scope on screen; arg "project" selects the project-only scope first
+        if (msg.arg === 'project') { $('perf-model').value = ''; $('perf-scope-project').checked = true; } else $('perf-scope-model').checked = true;
+        startScan();
+        report('perfscan ' + (msg.arg || 'model'));
+        break;
+      case 'tracesample': state.perf.importing = true; send({ type: 'traceImport', sample: true }); report('tracesample'); break;
+      case 'mgdir': { // mgdir - dependents|dependencies [transitive]
+        state.mg.deps = !(msg.arg || '').startsWith('dependents');
+        state.mg.transitive = (msg.arg || '').includes('transitive');
+        if (state.mg.selected) selectModel(state.mg.selected);
+        report('mgdir ' + msg.arg);
+        break;
+      }
+      case 'mg': { // reports the model graph
+        const g = state.mg.graph;
+        report(`models mode=${state.mode} selected=${state.mg.selected} deps=${state.mg.deps} transitive=${state.mg.transitive} nodes=${g ? g.nodes.length : 0} edges=${g ? g.edges.length : 0} ` +
+          `truncated=${g ? g.truncated : '-'} cycles=${g ? g.cycles.length : 0} items=${state.mg.items.length}`);
         break;
       }
       default: report('unknown action ' + msg.action);

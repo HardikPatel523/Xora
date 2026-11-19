@@ -47,6 +47,13 @@ namespace Xora.Vsix
             }));
             commands.AddCommand(Create(package, XoraIds.ShowHistoryFromEditor, _ => package.Controller.ShowHistoryFromEditorAsync()));
             commands.AddCommand(Create(package, XoraIds.FindMethod, _ => package.Controller.ShowFinderAsync()));
+
+            // Xora.PerformanceLens [project | model]: opens Performance Lens; "project" scans the active project's elements,
+            // a model name scans that model. Without an argument it shows the scope and waits for Scan.
+            commands.AddCommand(Create(package, XoraIds.PerformanceLens, args => package.Controller.ShowPerformanceLensAsync(args)));
+
+            // Xora.ModelDependencies [model or package]: the dependency graph of that item (default: the active project's model).
+            commands.AddCommand(Create(package, XoraIds.ModelDependencies, args => package.Controller.ShowModelDependenciesAsync(args)));
             commands.AddCommand(Create(package, XoraIds.Diagnostics, async args =>
             {
                 await package.Controller.RunDiagnosticsAsync(args);

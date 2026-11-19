@@ -23,7 +23,7 @@ using Task = System.Threading.Tasks.Task;
 namespace Xora.Vsix
 {
     /// <summary>Connects commands, the Method Map engine, navigation and the WebView2 graph.</summary>
-    internal sealed class MethodMapController : IDisposable
+    internal sealed partial class MethodMapController : IDisposable
     {
         private readonly XoraPackage package;
         private readonly ConcurrentDictionary<string, string> moduleByNode = new ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -419,6 +419,8 @@ namespace Xora.Vsix
         {
             focusCts.Cancel();
             searchCts.Cancel();
+            perfCts.Cancel();
+            traceCts.Cancel();
             if (themeHooked)
             {
                 VSColorTheme.ThemeChanged -= OnThemeChanged;
@@ -548,6 +550,19 @@ namespace Xora.Vsix
                     break;
                 case "log":
                     XoraLog.Info("page: " + message.Text);
+                    break;
+                case "perfInit":
+                case "perfScan":
+                case "perfCancel":
+                case "traceImport":
+                case "traceCancel":
+                    OnPerformanceMessage(message);
+                    break;
+                case "modelInit":
+                case "modelGraph":
+                case "modelRefresh":
+                case "openDescriptor":
+                    OnModelMessage(message);
                     break;
             }
         }
@@ -966,7 +981,8 @@ namespace Xora.Vsix
         {
             try
             {
-                var current = await GetSessionAsync(package.DisposalToken);
+                // Navigation needs only the metadata folders, not the cross-reference database.
+                var metadata = await GetMetadataAsync(false, package.DisposalToken);
                 var path = ElementPath.Parse(message.Id);
                 if (ElementMapService.IsCategoryId(path.Value))
                 {
@@ -974,9 +990,9 @@ namespace Xora.Vsix
                 }
 
                 var module = message.Module ?? (moduleByNode.TryGetValue(path.Value, out var m) ? m : null);
-                var navigator = CreateNavigator(current);
+                var navigator = new XppNavigator(package, (p, mod) => metadata.Locator.Find(p, mod));
                 var result = path.IsMethod
-                    ? await navigator.NavigateAsync(path, module, message.Line, message.CallTarget, package.DisposalToken)
+                    ? await navigator.NavigateAsync(path, module, message.Line, message.CallTarget, package.DisposalToken, message.LineOffset)
                     : await navigator.OpenElementAsync(path, module, package.DisposalToken);
                 XoraLog.Info($"Navigate {path.Display}: {result}");
                 await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();

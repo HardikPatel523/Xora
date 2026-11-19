@@ -51,6 +51,28 @@ namespace Xora.Visualization
 
         /// <summary>History: a commit hash (7–40 hex) or <c>WORKING</c> (uncommitted changes).</summary>
         public string Hash { get; set; }
+
+        /// <summary>For <c>open</c>: lines below the method declaration to place the caret on (Performance Lens findings).</summary>
+        public int? LineOffset { get; set; }
+
+        /// <summary>Performance Lens: the package and model to scan (both null: the active project's model).</summary>
+        public string Package { get; set; }
+
+        public string Model { get; set; }
+
+        /// <summary>Performance Lens: scan only the elements of the active project.</summary>
+        public bool ProjectOnly { get; set; }
+
+        /// <summary>Trace import: import the bundled sample instead of asking for a file.</summary>
+        public bool Sample { get; set; }
+
+        /// <summary>Model graph: a node id (<c>package:Name</c>, <c>model:Package/Model</c>).</summary>
+        public string Node { get; set; }
+
+        /// <summary>Model graph: true for dependencies, false for dependents.</summary>
+        public bool Dependencies { get; set; } = true;
+
+        public bool Transitive { get; set; }
     }
 
     /// <summary>
@@ -59,9 +81,12 @@ namespace Xora.Visualization
     /// <list type="bullet">
     /// <item>page → VS: ready, expand{id,dir,offset}, open{id,module?,line?,callTarget?}, focus{id,view?}, calls{id,instance},
     /// relations{ids}, relationDetail{id,target,requestId}, history{id,part?}, historyDiff{id,part,hash}, commitDetail{id,hash},
-    /// openCommit{id,hash}, impact{id}, flowPath{ids,links?}, search{query,requestId}, findMethod, log{text}</item>
+    /// openCommit{id,hash}, impact{id}, flowPath{ids,links?}, search{query,requestId}, findMethod, log{text},
+    /// perfInit, perfScan{package?,model?,projectOnly?}, perfCancel, traceImport{sample?}, traceCancel, modelInit,
+    /// modelGraph{node,dependencies?,transitive?}, modelRefresh, openDescriptor{node}; open also takes lineOffset</item>
     /// <item>VS → page: theme, graph, fragment, structure, structureCalls, relationDetail, history, historyDiff, commitDetail,
-    /// impact, searchResult, status, showFinder</item>
+    /// impact, searchResult, status, showFinder, perfOpen, perfContext, perfProgress, perfResult, perfObserved, traceProgress,
+    /// traceResult, modelOpen, modelInit, modelGraph</item>
     /// </list>
     /// </summary>
     public static class BridgeProtocol
@@ -78,7 +103,14 @@ namespace Xora.Visualization
         {
             "ready", "expand", "open", "focus", "calls", "relations", "relationDetail", "history", "historyDiff", "commitDetail", "openCommit",
             "impact", "flowPath", "search", "findMethod", "log",
+            "perfInit", "perfScan", "perfCancel", "traceImport", "traceCancel", "modelInit", "modelGraph", "modelRefresh", "openDescriptor",
         };
+
+        private static readonly System.Text.RegularExpressions.Regex ModelName =
+            new System.Text.RegularExpressions.Regex(@"^[A-Za-z0-9_][A-Za-z0-9 _.\-]{0,127}$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+        private static readonly System.Text.RegularExpressions.Regex NodeId =
+            new System.Text.RegularExpressions.Regex(@"^(package|model|missing):[A-Za-z0-9_][A-Za-z0-9 _.\-]{0,127}(/[A-Za-z0-9_][A-Za-z0-9 _.\-]{0,127})?$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
         /// <summary>Most methods accepted on a <c>flowPath</c> (Impact follows at most 12 levels, plus derived steps).</summary>
         public const int MaxPathLength = 40;
@@ -140,6 +172,38 @@ namespace Xora.Visualization
                     message.Line = ReadInt(data, "line", 1, short.MaxValue);
                     message.CallTarget = ReadName(data, "callTarget");
                     message.Module = ReadName(data, "module");
+                    message.LineOffset = ReadInt(data, "lineOffset", 0, short.MaxValue);
+                    break;
+
+                case "perfScan":
+                    // Both null: the active project's model. Otherwise an installed model (and its package).
+                    message.Package = ReadModelName(data, "package");
+                    message.Model = ReadModelName(data, "model");
+                    if ((data.TryGetValue("model", out var rawModel) && rawModel != null && message.Model == null) ||
+                        (data.TryGetValue("package", out var rawPackage) && rawPackage != null && message.Package == null))
+                    {
+                        error = "invalid model";
+                        return false;
+                    }
+
+                    message.ProjectOnly = data.TryGetValue("projectOnly", out var projectOnly) && projectOnly is bool p && p;
+                    break;
+
+                case "traceImport":
+                    message.Sample = data.TryGetValue("sample", out var sample) && sample is bool s && s;
+                    break;
+
+                case "modelGraph":
+                case "openDescriptor":
+                    if (!(data.TryGetValue("node", out var node) && node is string nodeId && NodeId.IsMatch(nodeId)))
+                    {
+                        error = "invalid node";
+                        return false;
+                    }
+
+                    message.Node = nodeId;
+                    message.Dependencies = !(data.TryGetValue("dependencies", out var deps) && deps is bool d && !d);
+                    message.Transitive = data.TryGetValue("transitive", out var transitive) && transitive is bool isTransitive && isTransitive;
                     break;
 
                 case "focus":
@@ -354,6 +418,9 @@ namespace Xora.Visualization
                 return null;
             }
         }
+
+        private static string ReadModelName(Dictionary<string, object> data, string key) =>
+            data.TryGetValue(key, out var value) && value is string text && ModelName.IsMatch(text) ? text : null;
 
         private static string ReadName(Dictionary<string, object> data, string key) =>
             data.TryGetValue(key, out var value) && value is string text && text.Length <= 128 && text.All(c => char.IsLetterOrDigit(c) || c == '_' || c == ' ' || c == '.')

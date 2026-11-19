@@ -2,7 +2,7 @@
 
 *Visual Intelligence for X++ Developers.* A Visual Studio extension for Dynamics 365 Finance & Operations / SCM developers.
 
-**Status: 0.8.3-preview prototype.** One entry point, **Xora › Show in Xora** (X++ editor right-click or Extensions menu), plus **Xora › Show History**, and four tabs:
+**Status: 0.9.0-preview prototype.** Entry points: **Xora › Show in Xora** (X++ editor right-click or Extensions menu), **Xora › Show History**, **Extensions › Xora › Performance Lens** and **Extensions › Xora › Model Dependencies**, and six tabs in the Xora window (Impact, Flow, Relations, History, Performance, Models):
 - **Impact:** everything a change can affect, followed upward level by level to the entry points a tester can run.
   - **What you can analyse:** a method, a whole element (class, table, form, data entity, view, query, map, EDT, enum, extension, menu item, …), or any named part of it: a field, field group, index, relation, data source, control, mapping or enum value. Pick it in the left column.
   - **What is followed:** callers of methods; code and metadata that use fields, field groups, controls and data sources; fields typed by an EDT or enum; EDTs that extend it; views and queries over it; derived classes.
@@ -34,8 +34,78 @@
   - **Copy hash** and **Open in Azure DevOps** (the commit page from the repository's own remote).
   - Read-only: Xora runs only `git log`, `git show`, `git cat-file` and `git remote get-url`; it never changes the repository or Git settings.
   - From the X++ editor the method under the caret is preselected. Designer nodes (fields, field groups, …) have no Xora right-click, because that needs Microsoft's designer DLLs; open History for the element and pick the part instead.
+- **Performance** (**Extensions › Xora › Performance Lens**, or the Performance tab): a model-level performance review. See [Performance Lens](#performance-lens).
+- **Models** (**Extensions › Xora › Model Dependencies**, or the Models tab): what a model or package depends on and what depends on it. See [Model & Package Dependencies](#model--package-dependencies).
 - **Copy map as image** (camera button, P): the whole map as a high-resolution PNG on the clipboard.
 - Static analysis only: Impact shows what *can* be affected according to the cross-reference database at the last build. Dynamic calls (reflection, SysExtension, SysOperation services started by their controller) are not visible.
+
+## Performance Lens
+
+Open it, confirm the scope, choose **Scan**. No runtime trace is needed; Performance Lens reads the model's element XML (read-only) and does not need the cross-reference database.
+
+- **Scope.** The default is the model of the active D365 project (the project selected in Solution Explorer, else the project of the active document, else the startup project; its `.rnrproj` names the model). The resolved model is shown before you scan. If it cannot be resolved, or you want another one, pick any installed model (custom models first). **Only the active project's elements** limits the scan to the classes, tables, forms, views, entities, maps and form extensions listed in the project.
+- **What is reported.** Code and metadata owned by the scope, including its extensions of standard elements (form extensions; table-extension indexes count for every lookup). Standard and dependent metadata is read to resolve tables, indexes, views, queries and forms.
+- **Progress and cancel.** The scan shows files done / total and can be cancelled; a cancelled scan keeps what it found. On the reference VM a 6,300-file model with 41,000 methods scans in about 10 seconds.
+- **Coverage.** The left column counts files, methods, selects analysed, forms and every gap: unreadable files, unsupported patterns (`||` where clauses, functions on fields, untyped buffers, selects on views), failed metadata resolutions (table or field not found) and dynamic queries (`new Query()`, `addDataSource`, `addRange`). Gaps are listed, never guessed.
+
+### Rules
+
+| Rule | Category | What the scanner establishes |
+|---|---|---|
+| `index-gap` | Index coverage | A static select's predicate fields are in **no** declared index of the table (table and table-extension indexes, plus the implicit RecId index). |
+| `index-leading-key` | Index coverage | Indexes contain predicate fields, but **none starts** with a constrained field; names the closest index and its unconstrained leading key. |
+| `select-in-loop` | Loops | A `select` (or nested `while select`) inside a `while select`, `while`, `for` or `do` body; says when its where clause uses the outer loop's buffer (one query per row). |
+| `lookup-in-loop` | Loops | `Table::find…/exist…` inside a loop on an uncached table, when its arguments come from the loop's own buffer or are provably unchanged by the loop. |
+| `repeated-lookup` | Loops | The same `Table::find…(args)` twice in one method with no assignment to the arguments in between. |
+| `broad-fetch` | Record fetch | All fields of an uncached table selected, but the method reads at most three of them and the buffer never leaves the method. |
+| `form-deep-join` | Forms | A form query (a root data source and everything joined into it, with the tables behind views and entities) joins 8 or more tables. |
+| `form-nested-view` | Forms | A data source in a form query reads a view or entity that is built on other views. |
+| `form-startup-queries` (preview) | Forms | 4 or more queries can run when the form opens (root data sources plus Active/Delayed linked data sources). Tab and grid counts are context only. |
+| `form-display-method` | Forms | A grid column is bound to a display/edit method (form, data source or table) that runs a select or a table lookup: it runs per visible row. |
+| `form-repeated-query` (preview) | Forms | `executeQuery`/`research` on the same data source more than once in init/run/activate, inside a loop, or in another data source's `active()`. |
+| `form-unconstrained-root` (preview) | Forms | A root data source joined to 3+ others with no range in the form code (low confidence: callers may add a dynamic link). |
+
+**Preview** marks the parts with weaker evidence: the three form heuristics above (code can change what runs at startup; callers can add dynamic links) and trace import (the native Trace Parser export could not be verified). Preview findings carry a Preview badge and can be hidden with **Include preview rules**; treat them as pointers for review.
+
+Index coverage compares predicates with the **ordered keys** of each index: equality and `in` predicates extend the usable prefix, a range (`<`, `>=`, `like 'A*'`) ends it, `!=` and leading-wildcard `like` do not help. Join keys count (SQL Server chooses the join order). Per-company tables get DataAreaId from the kernel; `crossCompany` lowers confidence. A candidate key order (equality fields first, then one range field) is suggested only when the lookup and metadata are fully understood. Xora never creates indexes.
+
+### Reading a finding
+
+- Every finding shows the element and source line, rule, **severity** (what it may cost if real) and **confidence** (how sure the scanner is that the pattern is there; not that it is slow), the evidence, the likely consequence, a concrete next step and how to verify it.
+- **What is established** separates declared index coverage (from metadata), physical index presence and optimizer usage. The last two stay *unverified* unless a trace or plan shows them.
+- **Open source** goes to the reported line in the X++ editor; **Open designer** opens the table, form or form extension; **Show flow** opens the method's Flow (needs the cross-reference database).
+- Filter by category, severity, confidence and text. **Copy as Markdown** (one finding) and **Copy report (Markdown)** (the filtered list) are for a pull request or a team discussion.
+- Findings are candidates for investigation. Validate with representative data and an actual execution plan or trace before changing code or adding an index (an index adds write and storage cost).
+
+### Runtime trace import (preview)
+
+The **Trace** view imports observed timings. Trace Parser's native formats could not be verified on the reference VM (Trace Parser is only present there as an uninstalled `C:\PerfSDK\PerfTools\traceparser.msi`), so Xora reads a documented CSV: **Xora trace CSV v1**.
+
+- UTF-8 (BOM optional), comma-separated, RFC 4180 quoting (quoted fields may contain commas, quotes `""` and line breaks), one header row. Header names are case-insensitive; spaces and underscores are ignored.
+- **Required:** `Type` (`X++` or `SQL`), `Name` (an X++ method such as `CustTable::find`, `SalesFormLetter.run`, `Dynamics.AX.Application.SalesFormLetter::run`, or the SQL text) and one inclusive duration: `InclusiveMs`, `InclusiveUs`, `DurationMs` or `DurationUs`.
+- **Optional:** `ExclusiveMs`/`ExclusiveUs`, `MaxMs`/`MaxUs`, `Count`, `Statement` (SQL text when `Name` is a label), `Caller` (the X++ method that ran a SQL row), `CallId` and `ParentId` (event hierarchy).
+- **Units:** `…Ms` is milliseconds, `…Us` microseconds (converted ÷ 1000). Everything is shown in milliseconds. Numbers use a dot as decimal separator.
+- **Events or aggregates:** without `Count`, every row is one event: count = events with the same name, total and max over those events, average = total ÷ count. With `Count`, rows are pre-aggregated: durations are totals over Count calls, rows with the same name are summed, and max is shown only if a Max column exists.
+- **Hotspots:** X++ and SQL lists sorted by total (inclusive) duration or by count, with average, maximum and exclusive time where the file has them. SQL text is shown as is. A SQL row is linked to an X++ caller only when the file says so (`Caller`, or a `ParentId` pointing to an X++ event). A call tree is shown only with `CallId`/`ParentId` on individual events.
+- **Source mapping:** the original trace name is kept. A name resolves when exactly one class, table, form, view, entity or map has that method (**Open**, **Show flow**); otherwise it is shown as *ambiguous* (with candidates) or *unresolved* (kernel/system methods, inherited methods).
+- **With a scan:** when a resolved X++ hotspot is the method of a finding, the finding shows the observed calls and timings. That is observed activity, not proof that the finding is the cause or that a fix would help.
+- **Errors:** missing columns, durations without a unit, non-numeric or negative values, binary files (for example `.etl`) and files where most rows cannot be read are rejected with a message that says what to fix; single bad rows are skipped and listed. Files up to 512 MB / 5 million rows are read in the background and can be cancelled.
+- **Preparing the CSV:** in Trace Parser, copy or export the X++ methods grid and the SQL grid (or query the trace database) and keep a type column, the method/statement name, call count and inclusive/exclusive durations; name the columns as above and state the unit in the header (`InclusiveMs`). Any other tool works if it produces these columns.
+- **Sample:** [`docs/samples/xora-trace-sample.csv`](docs/samples/xora-trace-sample.csv) (sanitized: standard method names, parameterized SQL). It is also bundled: **Trace › Open sample**.
+- Trace contents are untrusted display data and stay on your machine.
+
+## Model & Package Dependencies
+
+Select a model or package and see what it depends on, what depends on it, and where the metadata is incomplete: useful before changing a shared model or package.
+
+- **Source:** the installed model descriptors (`<metadata folder>\<Package>\Descriptor\*.xml`, `AxModelInfo`) under Xora's metadata folders, the same ones the rest of Xora uses (Tools › Options › Xora › Metadata folders override). The view says which folders were read and when; **Refresh** re-reads them after installing or changing models.
+- **Nodes:** packages (square) and models (rounded) are kept apart; custom vs Microsoft uses Xora's classifier (publisher). Default selection: the active D365 project's model.
+- **Edges and their evidence:** *references* — a model lists a package in `ModuleReferences`; *references model* — `ModelReferences`; *depends on* — package → package, derived only when a model of the first package references the second; *contains* — package → model (`ModelModule`). Arrows point from the dependent to what it depends on. Click a line to see each descriptor entry behind it and **Open descriptor** (read it only).
+- **Dependencies / Dependents** and **Direct / Transitive**. Transitive continues at package level and draws the first path to each item plus every cycle edge (the view says how many further lines are hidden; **Center on this** shows an item's own relationships). Levels are laid out left to right; large levels wrap into columns.
+- **Flags:** references to packages or models that are not installed (red, dashed), ambiguous model names (the same model name in several packages), a package installed in more than one folder, unreadable descriptors, `ModelModule` that does not match the package folder, and package cycles (red).
+- **Bounded:** at most 120 items around the selection; the view says how many more are reachable.
+- **Metadata requirements:** on a cloud-hosted/OneBox VM, PackagesLocalDirectory (from web.config or the default paths). In UDE, the custom metadata folder (`ModelStoreFolder`) and the reference (Microsoft) metadata folders from the XPPConfig file; if only one is found, Microsoft packages can show as *not installed*. UDE detection is implemented but not yet validated.
+- Read-only: the graph never builds, synchronizes the database or deploys.
 
 ## Build
 
@@ -53,12 +123,12 @@ The VSIX supports **Visual Studio 2022, Visual Studio 2026 and later**. Developm
 | `Xora.Core` | Graph contract (`AnalysisGraph`, nodes, edges, confidence), `ElementPath`, `IXRefSource`, `IModuleClassifier` |
 | `Xora.Environment` | Discovers the D365 dev configuration (legacy `DynamicsDevConfig.xml`; UDE `XPPConfig` JSON, which is not yet validated) |
 | `Xora.XRef` | Read-only DYNAMICSXREFDB access (`XRefSql` holds every statement) |
-| `Xora.Metadata` | Model catalog (custom vs Microsoft, test models), element files, X++ source scanner |
-| `Xora.Analysis` | `ImpactService` / `ImpactPaths`: Impact (dependents up to entry points; CoC, handlers, interface/base dispatch; parts). `StructureMapService`: Flow, methods with code previews, expandable into their calls and possible implementations. `ElementMapService` (used by Relations) and `MethodMapService` (former Dependencies map) |
-| `Xora.Navigation` | Editor context and navigation; `D365ToolsAdapter` is the only (reflection-based) touch point with the D365 tools |
-| `Xora.Visualization` | WebView2 host, validated message bridge, bundled graph app (`web/`) |
-| `Xora.Vsix` | Package, commands, tool window, options, controller |
-| `tests/Xora.Tests` | Unit tests and integration tests against the local DYNAMICSXREFDB (read-only) |
+| `Xora.Metadata` | Model catalog (descriptors with their module and model references; custom vs Microsoft, test models), element files, `AxMetadataRepository` (tables with extension fields and indexes, views/queries/entities as data source trees, forms with extension data sources and grids), `D365ProjectFile` (.rnrproj), X++ source scanner and `XppQueryScanner` (select statements, predicates, joins, loops, static lookups) |
+| `Xora.Analysis` | `ImpactService` / `ImpactPaths`: Impact (dependents up to entry points; CoC, handlers, interface/base dispatch; parts). `StructureMapService`: Flow, methods with code previews, expandable into their calls and possible implementations. `ElementMapService` (used by Relations) and `MethodMapService` (former Dependencies map). `Performance/`: Performance Lens rules (`PerformanceLensService`, `IndexCoverage`, `PerformanceScope`) and trace import (`TraceCsvParser`, `TraceNameResolver`, `TraceCorrelation`). `Models/`: `ModelDependencyService` (model and package graph, cycles) |
+| `Xora.Navigation` | Editor context and navigation (including a line offset inside a method); `ProjectAccess` finds the active D365 project through DTE; `D365ToolsAdapter` is the only (reflection-based) touch point with the D365 tools |
+| `Xora.Visualization` | WebView2 host, validated message bridge, payloads for the page (`ImpactPayload`, `PerformancePayload`, `ModelGraphPayload`), bundled graph app (`web/`) |
+| `Xora.Vsix` | Package, commands, tool window, options, controller (`MethodMapController` with `.Performance` and `.Models` parts) |
+| `tests/Xora.Tests` | Unit tests (Performance Lens, trace import and model graph use sanitized metadata fixtures written by `MetadataFixture`) and integration tests against the local DYNAMICSXREFDB and installed metadata (read-only) |
 
 ## Identity
 
@@ -69,7 +139,7 @@ The VSIX supports **Visual Studio 2022, Visual Studio 2026 and later**. Developm
 ## Principles
 
 - Local only. Xora has no telemetry, no backend, and makes no network calls; graph assets are bundled.
-- It issues read-only, parameterized, cancellable SQL only.
+- It issues read-only, parameterized, cancellable SQL only. Performance Lens and Model Dependencies read metadata files and imported traces only; they never change code, metadata, indexes or the database.
 - It does not redistribute Microsoft assemblies. WebView2 and the D365 tools are used from the existing installation.
 - It never presents static references as guaranteed runtime behavior.
 

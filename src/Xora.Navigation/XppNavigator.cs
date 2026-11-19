@@ -45,7 +45,8 @@ namespace Xora.Navigation
         /// <param name="module">Package that owns the element (from xref), used to find the file quickly.</param>
         /// <param name="callSiteLine">Optional xref line of a call inside <paramref name="path"/>.</param>
         /// <param name="callTarget">Method name expected at the call site.</param>
-        public async Task<NavigationResult> NavigateAsync(ElementPath path, string module, int? callSiteLine, string callTarget, CancellationToken cancellationToken)
+        /// <param name="lineOffset">Optional: lines below the method declaration to place the caret on (a statement inside the method).</param>
+        public async Task<NavigationResult> NavigateAsync(ElementPath path, string module, int? callSiteLine, string callTarget, CancellationToken cancellationToken, int? lineOffset = null)
         {
             var file = await Task.Run(() => findElementFile(path, module), cancellationToken).ConfigureAwait(false);
             await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
@@ -87,6 +88,17 @@ namespace Xora.Navigation
                 {
                     EditorAccess.MoveCaretTo(snapshot.View, callLine, callTarget);
                     return new NavigationResult { Success = true, Strategy = strategy, Line = callLine, CallSiteMatched = matched, Message = "Call site of " + callTarget };
+                }
+            }
+
+            if (methodLine >= 0 && lineOffset.HasValue && lineOffset.Value > 0)
+            {
+                var end = XppSourceScanner.FindBlockEnd(snapshot.Lines, methodLine);
+                var target = methodLine + lineOffset.Value;
+                if (target < snapshot.Lines.Count && (end < 0 || target <= end))
+                {
+                    EditorAccess.MoveCaretTo(snapshot.View, target);
+                    return new NavigationResult { Success = true, Strategy = strategy, Line = target, Message = path.Display };
                 }
             }
 
