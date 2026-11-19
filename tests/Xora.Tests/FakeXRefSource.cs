@@ -82,6 +82,32 @@ namespace Xora.Tests
             return Task.FromResult(result);
         }
 
+        public Task<XRefUsage> GetUsageAsync(IReadOnlyCollection<int> ids, int maxSourcesPerTarget, CancellationToken cancellationToken)
+        {
+            Queries++;
+            var usage = new XRefUsage();
+            var set = new HashSet<int>(ids);
+            foreach (var group in references.Where(r => set.Contains(r.target) && r.source != r.target && r.kind != ReferenceKind.Tag)
+                         .Select(r => (r.target, r.source)).Distinct().GroupBy(r => r.target))
+            {
+                usage.Sources[group.Key] = group.OrderBy(r => r.source).Take(maxSourcesPerTarget).Select(r => names[r.source - 1]).ToList();
+            }
+
+            foreach (var r in references.Where(r => set.Contains(r.source)))
+            {
+                if (r.kind == ReferenceKind.MethodOverride)
+                {
+                    usage.Overriding.Add(r.source);
+                }
+                else if (r.kind == ReferenceKind.Attribute)
+                {
+                    usage.Attributed.Add(r.source);
+                }
+            }
+
+            return Task.FromResult(usage);
+        }
+
         public Task<IReadOnlyList<XRefLink>> GetLinksAsync(LinkQuery query, CancellationToken cancellationToken)
         {
             Queries++;

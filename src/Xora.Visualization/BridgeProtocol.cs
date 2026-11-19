@@ -63,6 +63,12 @@ namespace Xora.Visualization
         /// <summary>Performance Lens: scan only the elements of the active project.</summary>
         public bool ProjectOnly { get; set; }
 
+        /// <summary>Performance Lens: run the performance rules (default true).</summary>
+        public bool PerformanceRules { get; set; } = true;
+
+        /// <summary>Performance Lens: also look for unused code (needs the cross-reference database).</summary>
+        public bool UnusedCode { get; set; }
+
         /// <summary>Trace import: import the bundled sample instead of asking for a file.</summary>
         public bool Sample { get; set; }
 
@@ -82,7 +88,7 @@ namespace Xora.Visualization
     /// <item>page → VS: ready, expand{id,dir,offset}, open{id,module?,line?,callTarget?}, focus{id,view?}, calls{id,instance},
     /// relations{ids}, relationDetail{id,target,requestId}, history{id,part?}, historyDiff{id,part,hash}, commitDetail{id,hash},
     /// openCommit{id,hash}, impact{id}, flowPath{ids,links?}, search{query,requestId}, findMethod, log{text},
-    /// perfInit, perfScan{package?,model?,projectOnly?}, perfCancel, traceImport{sample?}, traceCancel, modelInit,
+    /// perfInit, perfScan{package?,model?,projectOnly?,rules?,unused?}, perfCancel, traceImport{sample?}, traceCancel, modelInit,
     /// modelGraph{node,dependencies?,transitive?}, modelRefresh, openDescriptor{node}; open also takes lineOffset</item>
     /// <item>VS → page: theme, graph, fragment, structure, structureCalls, relationDetail, history, historyDiff, commitDetail,
     /// impact, searchResult, status, showFinder, perfOpen, perfContext, perfProgress, perfResult, perfObserved, traceProgress,
@@ -187,6 +193,14 @@ namespace Xora.Visualization
                     }
 
                     message.ProjectOnly = data.TryGetValue("projectOnly", out var projectOnly) && projectOnly is bool p && p;
+                    message.PerformanceRules = !(data.TryGetValue("rules", out var rules) && rules is bool r && !r);
+                    message.UnusedCode = data.TryGetValue("unused", out var unused) && unused is bool u && u;
+                    if (!message.PerformanceRules && !message.UnusedCode)
+                    {
+                        error = "nothing to scan";
+                        return false;
+                    }
+
                     break;
 
                 case "traceImport":

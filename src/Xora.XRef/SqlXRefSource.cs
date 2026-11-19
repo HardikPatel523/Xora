@@ -369,6 +369,39 @@ namespace Xora.XRef
             return result;
         }
 
+        public async Task<XRefUsage> GetUsageAsync(IReadOnlyCollection<int> ids, int maxSourcesPerTarget, CancellationToken cancellationToken)
+        {
+            var usage = new XRefUsage();
+            var distinct = (ids ?? new int[0]).Where(id => id > 0).Distinct().ToList();
+            var moduleNames = (await GetModulesAsync(cancellationToken).ConfigureAwait(false)).ToDictionary(m => m.Id, m => m.Name);
+            foreach (var batch in Batch(distinct, 200))
+            {
+                await QueryAsync(XRefSql.InboundSample(batch.Count), cmd =>
+                {
+                    AddValues(cmd, "t", batch, SqlDbType.Int);
+                    cmd.Parameters.Add("@perTarget", SqlDbType.Int).Value = Math.Max(1, maxSourcesPerTarget);
+                }, r =>
+                {
+                    var target = r.GetInt32(0);
+                    if (!usage.Sources.TryGetValue(target, out var list))
+                    {
+                        usage.Sources[target] = list = new List<XRefName>();
+                    }
+
+                    var moduleId = r.GetInt16(3);
+                    list.Add(new XRefName { Id = r.GetInt32(1), Path = r.GetString(2), ModuleId = moduleId, Module = moduleNames.TryGetValue(moduleId, out var m) ? m : null });
+                }, cancellationToken).ConfigureAwait(false);
+
+                await QueryAsync(XRefSql.OverrideAndAttributeSources(batch.Count), cmd => AddValues(cmd, "s", batch, SqlDbType.Int), r =>
+                {
+                    var kind = (ReferenceKind)Convert.ToByte(r.GetValue(1));
+                    (kind == ReferenceKind.MethodOverride ? usage.Overriding : usage.Attributed).Add(r.GetInt32(0));
+                }, cancellationToken).ConfigureAwait(false);
+            }
+
+            return usage;
+        }
+
         public async Task<IReadOnlyList<XRefName>> FindNamesEndingWithAsync(IReadOnlyCollection<string> elementNames, string lastSegment, int maxResults, CancellationToken cancellationToken)
         {
             var result = new List<XRefName>();

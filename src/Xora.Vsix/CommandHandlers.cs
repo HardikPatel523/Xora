@@ -52,6 +52,9 @@ namespace Xora.Vsix
             // a model name scans that model. Without an argument it shows the scope and waits for Scan.
             commands.AddCommand(Create(package, XoraIds.PerformanceLens, args => package.Controller.ShowPerformanceLensAsync(args)));
 
+            // Xora.FindUnusedCode [project | model]: Performance Lens set to unused code only (needs the cross-reference database).
+            commands.AddCommand(Create(package, XoraIds.FindUnusedCode, args => package.Controller.ShowUnusedCodeAsync(args)));
+
             // Xora.ModelDependencies [model or package]: the dependency graph of that item (default: the active project's model).
             commands.AddCommand(Create(package, XoraIds.ModelDependencies, args => package.Controller.ShowModelDependenciesAsync(args)));
             commands.AddCommand(Create(package, XoraIds.Diagnostics, async args =>

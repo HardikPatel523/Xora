@@ -54,8 +54,21 @@ namespace Xora.Visualization
             ["cancelled"] = result.Cancelled,
             ["truncated"] = result.FindingsTruncated,
             ["gapsOmitted"] = result.GapsOmitted,
-            ["elapsedMs"] = result.ElapsedMilliseconds,
+            ["elapsedMs"] = result.ElapsedMilliseconds + (result.Unused?.ElapsedMilliseconds ?? 0),
             ["notes"] = result.Notes,
+            ["rules"] = result.PerformanceRulesRun,
+            ["unused"] = result.Unused == null ? null : new Dictionary<string, object>
+            {
+                ["available"] = result.Unused.Available,
+                ["problem"] = result.Unused.Problem,
+                ["source"] = result.Unused.Source,
+                ["elements"] = result.Unused.ElementsChecked,
+                ["methods"] = result.Unused.MethodsChecked,
+                ["excluded"] = result.Unused.MethodsExcluded,
+                ["found"] = result.Unused.Found,
+                ["excludedBy"] = result.Unused.ExcludedBy.OrderByDescending(p => p.Value).Select(p => new Dictionary<string, object> { ["reason"] = p.Key, ["count"] = p.Value }).ToList(),
+                ["elapsedMs"] = result.Unused.ElapsedMilliseconds,
+            },
             ["findings"] = result.Findings.Select(Finding).ToList(),
             ["gaps"] = result.Gaps.Select(g => new Dictionary<string, object> { ["kind"] = g.Kind, ["element"] = g.ElementId, ["method"] = g.MethodId, ["line"] = g.Line, ["detail"] = g.Detail }).ToList(),
         };

@@ -93,6 +93,9 @@ namespace Xora.Metadata
 
         public bool IsWhileSelect { get; set; }
 
+        /// <summary>The field list uses an aggregate (<c>count</c>, <c>sum</c>, <c>avg</c>, <c>minof</c>, <c>maxof</c>): one row by definition.</summary>
+        public bool HasAggregate { get; set; }
+
         public HashSet<string> Options { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         public List<XppSelectTable> Tables { get; } = new List<XppSelectTable>();
@@ -858,7 +861,13 @@ namespace Xora.Metadata
 
             if (from >= 0)
             {
-                table.FieldList = ParseFieldList(segment.GetRange(k, from - k));
+                var fieldTokens = segment.GetRange(k, from - k);
+                if (fieldTokens.Where((t, n) => t.Kind == XppTokenKind.Identifier && Aggregates.Contains(t.Text) && n + 1 < fieldTokens.Count && fieldTokens[n + 1].Is("(")).Any())
+                {
+                    statement.HasAggregate = true;
+                }
+
+                table.FieldList = ParseFieldList(fieldTokens);
                 k = from + 1;
             }
 

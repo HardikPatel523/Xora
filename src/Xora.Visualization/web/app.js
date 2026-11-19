@@ -676,7 +676,13 @@
       case 'historyDiff': renderHistoryDiff(msg); break;
       case 'commitDetail': renderCommitDetail(msg); break;
       case 'impact': loadImpact(msg); break;
-      case 'perfOpen': enterPerf(); break;
+      case 'perfOpen':
+        if (msg.preset === 'unused') { // Find Unused Code: only that option, findings view
+          $('perf-opt-rules').checked = false;
+          $('perf-opt-unused').checked = true;
+        }
+        enterPerf(msg.preset === 'unused' ? 'findings' : undefined);
+        break;
       case 'perfContext': state.perf.ctx = msg; $('perf-model').dataset.filled = ''; renderPerf(); break;
       case 'perfProgress': applyPerfProgress(msg); break;
       case 'perfResult': applyPerfResult(msg); break;
@@ -3394,7 +3400,7 @@
   // A static, read-only review of one model (or the active project's elements): every finding shows its evidence, the
   // likely consequence, a next step and how to verify it. A trace (Xora trace CSV) adds observed timings; observed
   // activity is shown next to a finding only when the trace method resolves to the finding's method.
-  const PERF_CATEGORIES = ['Index coverage', 'Loops and repeated lookups', 'Record fetch', 'Forms, views and queries'];
+  const PERF_CATEGORIES = ['Index coverage', 'Loops and repeated lookups', 'Record fetch', 'Writes and transactions', 'Forms, views and queries', 'Unused code'];
   const LEVELS = ['high', 'medium', 'low'];
   const LEVEL_TEXT = { high: 'High', medium: 'Medium', low: 'Low' };
   const RULE_TEXT = {
@@ -3403,6 +3409,10 @@
     'broad-fetch': 'Broad record fetch', 'form-deep-join': 'Deep join in a form query', 'form-nested-view': 'Nested view',
     'form-startup-queries': 'Queries at form startup', 'form-unconstrained-root': 'Unconstrained root data source',
     'form-display-method': 'Grid display method queries per row', 'form-repeated-query': 'Repeated query execution',
+    'missing-firstonly': 'Single-record select without firstonly', 'forupdate-unused': 'Selected forupdate, never written',
+    'write-in-loop': 'Insert/update/delete row by row in a loop', 'setbased-downgrade': 'Set-based statement that runs row by row',
+    'dialog-in-transaction': 'User interaction inside a transaction',
+    'unused-method': 'Unused method', 'unused-class': 'Unused class', 'test-only-method': 'Used only by test code',
   };
   const GAP_TEXT = { unreadable: 'Unreadable files', unsupported: 'Unsupported patterns', metadata: 'Failed metadata resolutions', dynamic: 'Dynamic queries' };
   const CHECK_TEXT = { established: 'established', unverified: 'unverified', observed: 'observed' };
@@ -3458,12 +3468,14 @@
     const chosen = select.value ? select.value.split('|') : null;
     const target = chosen ? chosen[1] : scope && scope.model;
     const projectOnly = $('perf-scope-project').checked;
+    const lookFor = $('perf-opt-rules').checked || $('perf-opt-unused').checked;
     const note = $('perf-scope-note');
-    note.classList.toggle('warn', !target && !!ctx);
-    note.textContent = !ctx ? '' : !target ? 'Select a model to scan.'
-      : projectOnly ? `Scans the ${num(project.elements)} elements of project ${project.name} in model ${project.model}; other code in the model is not reviewed.`
-        : `Scans all code and forms of model ${target}${chosen ? ` (package ${chosen[0]})` : ''}, including its extensions of standard elements. Standard metadata is read to resolve tables, indexes, views and queries.`;
-    $('perf-scan').disabled = p.scanning || !ctx || (!target && !projectOnly);
+    note.classList.toggle('warn', (!target && !!ctx) || !lookFor);
+    note.textContent = !ctx ? '' : !target ? 'Select a model to scan.' : !lookFor ? 'Choose what to look for below.'
+      : (projectOnly ? `Scans the ${num(project.elements)} elements of project ${project.name} in model ${project.model}; other code in the model is not reviewed.`
+        : `Scans all code and forms of model ${target}${chosen ? ` (package ${chosen[0]})` : ''}, including its extensions of standard elements. Standard metadata is read to resolve tables, indexes, views and queries.`) +
+        ($('perf-opt-unused').checked ? ' Unused code is checked against the cross-reference database (as of the last build with cross-references).' : '');
+    $('perf-scan').disabled = p.scanning || !ctx || (!target && !projectOnly) || !lookFor;
     $('perf-cancel').hidden = !p.scanning;
     $('perf-view-findings').classList.toggle('on', p.view === 'findings');
     $('perf-view-trace').classList.toggle('on', p.view === 'trace');
@@ -3492,14 +3504,24 @@
     }
 
     const kinds = Object.keys(GAP_TEXT).map((k) => [k, (r.gaps || []).filter((g) => g.kind === k).length]);
+    const u = r.unused;
+    const unusedBlock = !u ? ''
+      : !u.available ? `<div class="perf-label" style="margin-top:10px">Unused code</div><div class="perf-scope-note warn">${esc(u.problem || 'Not checked.')}</div>`
+        : `<div class="perf-label" style="margin-top:10px">Unused code</div><div class="cov">
+          <span>Classes and tables</span><b>${num(u.elements)}</b>
+          <span>Methods checked</span><b>${num(u.methods)}</b>
+          <span title="Unused classes and methods, and methods used only by tests${u.found > (r.findings || []).filter((f) => f.category === 'Unused code').length ? '; the list shows the most certain first' : ''}">Found</span><b>${num(u.found)}</b>
+          <span title="${esc((u.excludedBy || []).map((x) => `${x.reason}: ${x.count}`).join('\n'))}">Left out (framework can call them)</span><b>${num(u.excluded)}</b>
+          ${(u.excludedBy || []).map((x) => `<span class="sub">· ${esc(x.reason)}</span><b class="sub">${num(x.count)}</b>`).join('')}
+        </div>`;
     box.innerHTML = `<div class="perf-label">Coverage</div><div class="cov">
       <span>Files scanned</span><b>${num(r.files)}</b>
-      <span>Methods</span><b>${num(r.methods)}</b>
+      ${r.rules !== false ? `<span>Methods</span><b>${num(r.methods)}</b>
       <span>Selects analysed</span><b>${num(r.selectsAnalyzed)} / ${num(r.selects)}</b>
       <span>Forms</span><b>${num(r.forms)}</b>
       ${kinds.map(([k, n]) => `<span>${n ? `<a data-gaps="${k}">${esc(GAP_TEXT[k])}</a>` : esc(GAP_TEXT[k])}</span><b class="${n && k !== 'dynamic' ? 'warn' : ''}">${num(n)}</b>`).join('')}
-      ${r.gapsOmitted ? `<span class="warn">Gaps not listed</span><b class="warn">${num(r.gapsOmitted)}</b>` : ''}
-    </div>`;
+      ${r.gapsOmitted ? `<span class="warn">Gaps not listed</span><b class="warn">${num(r.gapsOmitted)}</b>` : ''}` : ''}
+    </div>${unusedBlock}`;
   }
 
   function perfVisible() {
@@ -3533,8 +3555,10 @@
       Confirm the scope on the left and choose <b>Scan</b>. Xora reads the model's X++ and form metadata (read-only, no runtime trace needed) and reports:
       <ul>
         <li><b>Index coverage</b> of static selects in find/exist and other methods: predicate fields against the ordered keys of declared table and table-extension indexes.</li>
-        <li><b>Selects and table lookups inside loops</b>, repeated lookups and broad record fetches the source establishes.</li>
+        <li><b>Selects and table lookups inside loops</b>, repeated lookups, broad record fetches, single-record selects without firstonly and forupdate selects that never write.</li>
+        <li><b>Writes and transactions</b>: insert/update/delete row by row in a loop, set-based statements the platform runs row by row (overridden insert/update/delete), and dialogs inside a transaction.</li>
         <li><b>Form, view and query structure</b>: the path form → data source → view/query → tables, deep joins, nested views, startup queries and grid display methods that query per row.</li>
+        <li><b>Unused code</b> (tick it under Look for; needs the cross-reference database): methods and classes nothing references, and methods used only by tests. Overrides, interface implementations, Chain of Command wrappers, event handlers and other attributed methods, and kernel entry points are left out.</li>
       </ul>
       Each finding has its evidence, a likely consequence, a next step and how to verify it. Severity (cost if real) and confidence (how sure the pattern is there) are separate.
       What the scanner cannot understand (dynamic queries, OR conditions, missing metadata) is listed under Coverage, never guessed.
@@ -3581,6 +3605,8 @@
 
     if (r.cancelled) {
       renderNotices([{ level: 'warning', text: 'The scan was cancelled; the findings cover only the files scanned before that.' }]);
+    } else if (r.unused && !r.unused.available) {
+      renderNotices([{ level: 'warning', text: 'Unused code was not checked: ' + (r.unused.problem || 'the cross-reference database is unavailable.') }]);
     }
 
     if (!all.length) {
@@ -3603,7 +3629,7 @@
 
     $('perf-body').innerHTML = html + `<div class="imp-foot">Static analysis of installed metadata: findings are candidates to investigate, not proof of slowness.
       Declared index coverage comes from table and table-extension metadata; whether an index exists physically and whether SQL Server uses it is unverified until a plan or trace shows it.
-      Xora never changes code, metadata or the database.</div>`;
+      ${r.unused && r.unused.available ? 'Unused code reflects the cross-reference database at the last build with cross-references; calls made by name at runtime and callers in models not installed here are not visible. ' : ''}Xora never changes code, metadata or the database.</div>`;
   }
 
   function findingRow(f) {
@@ -3666,9 +3692,15 @@
     const r = state.perf.result;
     const visible = perfVisible();
     const p = state.perf;
+    const u = r.unused;
     const header = [`# Performance Lens: ${r.scopeText}`, '',
-      `Static review by Xora of installed metadata (${num(r.files)} files, ${num(r.methods)} methods, ${num(r.selectsAnalyzed)}/${num(r.selects)} selects analysed, ${num(r.forms)} forms). ` +
-      'Findings are candidates for investigation; physical index presence and optimizer usage are unverified unless a trace or plan shows them.',
+      (r.rules !== false
+        ? `Static review by Xora of installed metadata (${num(r.files)} files, ${num(r.methods)} methods, ${num(r.selectsAnalyzed)}/${num(r.selects)} selects analysed, ${num(r.forms)} forms). ` +
+          'Findings are candidates for investigation; physical index presence and optimizer usage are unverified unless a trace or plan shows them.'
+        : `Unused-code review by Xora (${num(r.files)} files).`) +
+      (u ? (u.available
+        ? ` Unused code: ${num(u.methods)} methods of ${num(u.elements)} classes and tables checked against the cross-reference database; ${num(u.excluded)} left out because the framework can call them (overrides, CoC wrappers, attributes, kernel methods). Calls by name at runtime are not visible.`
+        : ` Unused code not checked: ${u.problem}`) : ''),
       `Filters: ${[...p.cats].join(', ')}; severity ${[...p.sev].join('/')}; confidence ${[...p.conf].join('/')}${p.filter ? `; text "${p.filter}"` : ''}. ${visible.length} of ${(r.findings || []).length} findings.`, ''];
     copyText(header.concat(visible.map(findingMarkdown).join('\n\n')).join('\n'), `Copied ${visible.length} finding${visible.length === 1 ? '' : 's'} as Markdown`);
   }
@@ -3707,7 +3739,10 @@
     p.selected = null;
     p.gaps = null;
     p.view = 'findings';
-    send({ type: 'perfScan', package: chosen ? chosen[0] : undefined, model: chosen ? chosen[1] : undefined, projectOnly: $('perf-scope-project').checked });
+    send({
+      type: 'perfScan', package: chosen ? chosen[0] : undefined, model: chosen ? chosen[1] : undefined, projectOnly: $('perf-scope-project').checked,
+      rules: $('perf-opt-rules').checked, unused: $('perf-opt-unused').checked,
+    });
     $('perf-progress').hidden = false;
     $('perf-bar').style.width = '0%';
     $('perf-progress-text').textContent = 'Starting…';
@@ -3720,7 +3755,9 @@
     $('perf-progress').hidden = false;
     const pct = msg.total ? Math.round((msg.done / msg.total) * 100) : 0;
     $('perf-bar').style.width = pct + '%';
-    $('perf-progress-text').textContent = msg.total ? `${num(msg.done)} / ${num(msg.total)} files${msg.current ? ' · ' + msg.current : ''}` : 'Collecting files…';
+    $('perf-progress-text').textContent = msg.phase === 'cross-references'
+      ? `Checking references in the cross-reference database… ${pct}%`
+      : msg.total ? `${num(msg.done)} / ${num(msg.total)} files${msg.current ? ' · ' + msg.current : ''}` : 'Collecting files…';
     $('perf-scan').disabled = true;
     $('perf-cancel').hidden = false;
   }
@@ -3737,6 +3774,8 @@
       if ($('perf-model').dataset.filled === '1') $('perf-model').value = p.choice;
       $('perf-scope-project').checked = !!msg.projectOnly;
       $('perf-scope-model').checked = !msg.projectOnly;
+      $('perf-opt-rules').checked = msg.rules !== false;
+      $('perf-opt-unused').checked = !!msg.unused;
     }
     if (msg.scope && msg.scope.model && !msg.error && p.ctx) {
       $('statusline').textContent = `${msg.scopeText}  ·  ${num((msg.findings || []).length)} findings  ·  ${num(msg.elapsedMs)} ms  ·  static analysis (read-only)`;
@@ -3846,6 +3885,8 @@
   $('perf-cancel').addEventListener('click', () => send({ type: 'perfCancel' }));
   $('perf-model').addEventListener('change', () => { state.perf.choice = $('perf-model').value; if ($('perf-model').value) $('perf-scope-model').checked = true; renderPerfSide(); });
   $('perf-scope-model').addEventListener('change', renderPerfSide);
+  $('perf-opt-rules').addEventListener('change', renderPerfSide);
+  $('perf-opt-unused').addEventListener('change', renderPerfSide);
   $('perf-scope-project').addEventListener('change', () => { $('perf-model').value = ''; state.perf.choice = ''; renderPerfSide(); });
   $('perf-view-findings').addEventListener('click', () => { state.perf.view = 'findings'; renderPerf(); });
   $('perf-view-trace').addEventListener('click', () => { state.perf.view = 'trace'; renderPerf(); });
@@ -4503,7 +4544,8 @@
         const r = state.perf.result;
         const t = state.perf.trace;
         const rules = r && r.findings ? [...new Set(r.findings.map((f) => f.rule))].map((rule) => `${rule}=${r.findings.filter((f) => f.rule === rule).length}`).join(',') : '-';
-        report(`perf mode=${state.mode} view=${state.perf.view} scanning=${state.perf.scanning} scope=${r ? r.scopeText || r.error : '-'} findings=${r && r.findings ? r.findings.length : 0} [${rules}] gaps=${r && r.gaps ? r.gaps.length : 0} ` +
+        const un = r && r.unused ? (r.unused.available ? `unused=${r.unused.methods}m/${r.unused.excluded}x/${r.unused.elapsedMs}ms ` : `unused=unavailable(${r.unused.problem}) `) : '';
+        report(`perf mode=${state.mode} view=${state.perf.view} scanning=${state.perf.scanning} scope=${r ? r.scopeText || r.error : '-'} findings=${r && r.findings ? r.findings.length : 0} [${rules}] gaps=${r && r.gaps ? r.gaps.length : 0} ${un}` +
           `trace=${t ? (t.error || `${t.file} xpp=${t.xppTotal} sql=${t.sqlTotal} matched=${t.matched}`) : '-'} project=${state.perf.ctx && state.perf.ctx.project ? state.perf.ctx.project.name + '/' + state.perf.ctx.project.model : '-'}`);
         break;
       }
@@ -4512,8 +4554,9 @@
         if (f) { selectFinding(f.id); openFinding(f, id === 'designer' ? 'designer' : 'source'); report(`perfopen ${f.id} ${f.rule} ${f.method || f.element} offset=${f.lineOffset}`); } else report('perfopen: no finding');
         break;
       }
-      case 'perfscan': // presses Scan with the scope on screen; arg "project" selects the project-only scope first
+      case 'perfscan': // presses Scan with the scope on screen; arg "project" selects the project-only scope first, "unused"/"both" the options
         if (msg.arg === 'project') { $('perf-model').value = ''; $('perf-scope-project').checked = true; } else $('perf-scope-model').checked = true;
+        if (msg.arg === 'unused' || msg.arg === 'both') { $('perf-opt-unused').checked = true; $('perf-opt-rules').checked = msg.arg === 'both'; }
         startScan();
         report('perfscan ' + (msg.arg || 'model'));
         break;

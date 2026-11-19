@@ -153,6 +153,8 @@ namespace Xora.Vsix
                 }
 
                 var request = PerformanceScope.ToRequest(scope, active.Project);
+                request.PerformanceRules = message.PerformanceRules;
+                request.CollectInventory = message.UnusedCode;
                 Post(new Dictionary<string, object> { ["type"] = "perfProgress", ["done"] = 0, ["total"] = 0 });
                 var lastPost = Stopwatch.StartNew();
                 var progress = new Progress<ScanProgress>(p =>
@@ -164,9 +166,15 @@ namespace Xora.Vsix
                     }
 
                     lastPost.Restart();
-                    Post(new Dictionary<string, object> { ["type"] = "perfProgress", ["done"] = p.Done, ["total"] = p.Total, ["current"] = p.Current });
+                    Post(new Dictionary<string, object> { ["type"] = "perfProgress", ["done"] = p.Done, ["total"] = p.Total, ["current"] = p.Current, ["phase"] = p.Phase });
                 });
-                var result = await Task.Run(() => new PerformanceLensService().Scan(request, new AxMetadataRepository(metadata.Catalog), progress, token), token);
+                var repository = new AxMetadataRepository(metadata.Catalog);
+                var result = await Task.Run(() => new PerformanceLensService().Scan(request, repository, progress, token), token);
+                if (message.UnusedCode && !result.Cancelled)
+                {
+                    await FindUnusedCodeAsync(result, repository, progress, token);
+                }
+
                 lastScan = result;
                 if (lastTrace != null)
                 {
@@ -176,7 +184,8 @@ namespace Xora.Vsix
                 await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
                 Post(PerformancePayload.Scan(result, scope));
                 XoraLog.Info($"Performance Lens {result.Scope}: {result.Findings.Count} findings, {result.Gaps.Count} gaps, {result.FilesScanned} files, {result.MethodsScanned} methods, " +
-                             $"{result.SelectsAnalyzed}/{result.SelectsFound} selects, cancelled={result.Cancelled}, {result.ElapsedMilliseconds} ms");
+                             $"{result.SelectsAnalyzed}/{result.SelectsFound} selects, rules={result.PerformanceRulesRun}, cancelled={result.Cancelled}, {result.ElapsedMilliseconds} ms" +
+                             (result.Unused == null ? string.Empty : $"; unused code: available={result.Unused.Available}, {result.Unused.MethodsChecked} methods, {result.Unused.MethodsExcluded} excluded, {result.Unused.ElapsedMilliseconds} ms"));
             }
             catch (OperationCanceledException)
             {
@@ -189,6 +198,42 @@ namespace Xora.Vsix
                 await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
                 Post(new Dictionary<string, object> { ["type"] = "perfResult", ["error"] = "The scan failed: " + ex.Message });
             }
+        }
+
+        /// <summary>Unused code: needs the cross-reference database; without it the result says why instead of failing the scan.</summary>
+        private async Task FindUnusedCodeAsync(PerformanceScanResult result, AxMetadataRepository repository, IProgress<ScanProgress> progress, CancellationToken token)
+        {
+            var current = await GetSessionAsync(token);
+            if (!current.Status.Available)
+            {
+                result.Unused = new UnusedCodeSummary
+                {
+                    Available = false,
+                    Problem = "Unused code needs the cross-reference database, which is unavailable (" + (current.Status.Error ?? "not configured") +
+                              "). Check that SQL Server / LocalDB is running, or set an override in Tools › Options › Xora.",
+                };
+                return;
+            }
+
+            var service = new UnusedCodeService(current.Xref, current.Catalog, repository);
+            await Task.Run(() => service.AnalyzeAsync(result, progress, token), token);
+        }
+
+        /// <summary>Extensions › Xora › Find Unused Code (Command Window: <c>Xora.FindUnusedCode [project | model name]</c>).</summary>
+        public async Task ShowUnusedCodeAsync(string arguments)
+        {
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+            await EnsureViewAsync();
+            Post(new Dictionary<string, object> { ["type"] = "perfOpen", ["preset"] = "unused" });
+            await PerfInitAsync();
+            arguments = (arguments ?? string.Empty).Trim();
+            if (arguments.Length == 0)
+            {
+                return;
+            }
+
+            var projectOnly = string.Equals(arguments, "project", StringComparison.OrdinalIgnoreCase);
+            await PerfScanAsync(new BridgeMessage { Type = "perfScan", ProjectOnly = projectOnly, Model = projectOnly ? null : arguments, PerformanceRules = false, UnusedCode = true });
         }
 
         private async Task TraceImportAsync(bool sample)

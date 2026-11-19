@@ -283,6 +283,11 @@ namespace Xora.Tests
             Assert.IsTrue(BridgeProtocol.TryParse("{\"type\":\"perfScan\",\"package\":\"ApplicationSuite\",\"model\":\"Tax Books Application Suite Integration\",\"projectOnly\":true}", out var scan, out var error), error);
             Assert.AreEqual("Tax Books Application Suite Integration", scan.Model);
             Assert.IsTrue(scan.ProjectOnly);
+            Assert.IsTrue(scan.PerformanceRules, "default: performance rules on");
+            Assert.IsFalse(scan.UnusedCode, "default: unused code off");
+            Assert.IsTrue(BridgeProtocol.TryParse("{\"type\":\"perfScan\",\"rules\":false,\"unused\":true}", out var unusedOnly, out error), error);
+            Assert.IsFalse(unusedOnly.PerformanceRules);
+            Assert.IsTrue(unusedOnly.UnusedCode);
             Assert.IsTrue(BridgeProtocol.TryParse("{\"type\":\"traceImport\",\"sample\":true}", out var trace, out _));
             Assert.IsTrue(trace.Sample);
             Assert.IsTrue(BridgeProtocol.TryParse("{\"type\":\"modelGraph\",\"node\":\"model:Suite/Tax Integration\",\"dependencies\":false,\"transitive\":true}", out var graph, out error), error);
@@ -303,6 +308,7 @@ namespace Xora.Tests
         [DataRow("{\"type\":\"perfScan\",\"model\":\"..\\\\..\\\\Windows\"}")]
         [DataRow("{\"type\":\"perfScan\",\"model\":\"<script>\"}")]
         [DataRow("{\"type\":\"perfScan\",\"package\":5}")]
+        [DataRow("{\"type\":\"perfScan\",\"rules\":false}")]
         [DataRow("{\"type\":\"modelGraph\"}")]
         [DataRow("{\"type\":\"modelGraph\",\"node\":\"C:\\\\AOSService\\\\x.xml\"}")]
         [DataRow("{\"type\":\"modelGraph\",\"node\":\"file:Suite\"}")]

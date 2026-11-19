@@ -101,6 +101,9 @@
           <label class="perf-radio"><input type="radio" name="perf-scope" id="perf-scope-model" checked> Whole model</label>
           <label class="perf-radio"><input type="radio" name="perf-scope" id="perf-scope-project"> Only the active project's elements</label>
           <div class="perf-scope-note" id="perf-scope-note"></div>
+          <div class="perf-label" style="margin-top:10px">Look for</div>
+          <label class="perf-radio" title="Index coverage, loops, record fetches, writes and transactions, forms (metadata only)"><input type="checkbox" id="perf-opt-rules" checked> Performance issues</label>
+          <label class="perf-radio" title="Methods and classes nothing references (needs the cross-reference database)"><input type="checkbox" id="perf-opt-unused"> Unused code</label>
           <div class="perf-actions">
             <button class="primary" id="perf-scan" title="Scan the selected scope (read-only)">Scan</button>
             <button id="perf-cancel" hidden>Cancel</button>

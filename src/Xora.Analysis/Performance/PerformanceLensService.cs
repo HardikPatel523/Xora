@@ -59,6 +59,7 @@ namespace Xora.Analysis.Performance
                 Scope = request.ProjectOnly
                     ? $"Project {request.ProjectName ?? "(unnamed)"}: {request.ProjectElements.Count} elements in model {model.Name}"
                     : $"Model {model.Name} (package {package.Name})",
+                PerformanceRulesRun = request.PerformanceRules,
             };
             var context = new ScanContext(request, repository, result, package, model);
 
@@ -113,7 +114,10 @@ namespace Xora.Analysis.Performance
 
         private static List<WorkItem> CollectWork(PerformanceScanRequest request, ModelInfo model, PerformanceScanResult result)
         {
-            var folders = CodeFolders.Select(f => f.Folder).Concat(new[] { "AxFormExtension" }).ToList();
+            // Unused code alone needs the code folders (classes and tables to check, all code for call sites), not form extensions.
+            var folders = request.PerformanceRules
+                ? CodeFolders.Select(f => f.Folder).Concat(new[] { "AxFormExtension" }).ToList()
+                : CodeFolders.Select(f => f.Folder).ToList();
             var work = new List<WorkItem>();
             if (request.ProjectOnly)
             {
@@ -166,6 +170,11 @@ namespace Xora.Analysis.Performance
             var root = XDocument.Load(item.File).Root;
             if (string.Equals(item.Folder, "AxFormExtension", StringComparison.OrdinalIgnoreCase))
             {
+                if (!context.Request.PerformanceRules)
+                {
+                    return;
+                }
+
                 var dot = item.Name.IndexOf('.');
                 var baseForm = dot > 0 ? item.Name.Substring(0, dot) : item.Name;
                 var form = context.Repository.GetForm(baseForm);
@@ -185,6 +194,22 @@ namespace Xora.Analysis.Performance
             var source = AxSourceReader.ReadElementSource(root, elementPath);
             source.File = item.File;
             var element = new ElementRef { Id = elementPath, Name = item.Name, Kind = ElementKinds.ByCodeRoot(codeRoot)?.Kind, File = item.File };
+            if (context.Request.CollectInventory)
+            {
+                HarvestCallSites(context.Result, source.Methods);
+                if (codeRoot == "Classes" || codeRoot == "Tables")
+                {
+                    var code = new CodeElement { Id = elementPath, Name = item.Name, Kind = codeRoot == "Classes" ? "Class" : "Table", File = item.File, Declaration = source.Declaration };
+                    code.Methods.AddRange(source.Methods.Where(m => m.Path.StartsWith(elementPath + "/Methods/", StringComparison.OrdinalIgnoreCase)));
+                    context.Result.CodeInventory.Add(code);
+                }
+            }
+
+            if (!context.Request.PerformanceRules)
+            {
+                return;
+            }
+
             foreach (var method in source.Methods)
             {
                 new MethodRules(context, element, method, source.Declaration).Run();
@@ -195,6 +220,22 @@ namespace Xora.Analysis.Performance
                 var form = context.Repository.ReadForm(new ElementLocation { File = item.File, Package = context.Package.Name, Model = context.Model.Name, Folder = item.Folder, Name = item.Name }, item.Name);
                 context.Result.FormsScanned++;
                 new FormRules(context, form, null).Run();
+            }
+        }
+
+        /// <summary>Instance calls <c>x.name(</c> in the scanned code: name → first method that makes such a call (for unused code).</summary>
+        private static void HarvestCallSites(PerformanceScanResult result, IEnumerable<MethodSource> methods)
+        {
+            foreach (var method in methods)
+            {
+                var tokens = XppQueryScanner.Tokenize(method.Source ?? string.Empty);
+                for (var i = 0; i + 2 < tokens.Count; i++)
+                {
+                    if (tokens[i].Is(".") && tokens[i + 1].Kind == XppTokenKind.Identifier && tokens[i + 2].Is("(") && !result.CallSites.ContainsKey(tokens[i + 1].Text))
+                    {
+                        result.CallSites[tokens[i + 1].Text] = method.Path;
+                    }
+                }
             }
         }
 
@@ -338,6 +379,9 @@ namespace Xora.Analysis.Performance
                 }
 
                 AnalyzeStaticCalls();
+                CheckWritesInLoops();
+                CheckSetBasedOperations();
+                CheckDialogsInTransaction();
             }
 
             private PerformanceFinding NewFinding(string rule, int line)
@@ -422,6 +466,12 @@ namespace Xora.Analysis.Performance
                 if (analysed)
                 {
                     CheckBroadFetch(select, rootTable);
+                    CheckFirstOnly(select, rootTable);
+                }
+
+                if (rootTable != null)
+                {
+                    CheckUnusedForUpdate(select, rootTable);
                 }
             }
 
@@ -621,6 +671,401 @@ namespace Xora.Analysis.Performance
                 finding.NextStep = $"Select only the fields used: select {(select.Options.Contains("firstonly") ? "firstonly " : string.Empty)}{string.Join(", ", fields.Where(f => !f.Equals("RecId", StringComparison.OrdinalIgnoreCase)).DefaultIfEmpty("RecId"))} from {root.Variable} …";
                 finding.Validation = "Make sure no other field is read later (including in code added after this review), then compare the statement's logical reads in a trace before and after.";
                 finding.Checks.Add(new FindingCheck { Aspect = "Fields used", Status = "established", Text = "Every use of the buffer in this method is a field read." });
+                context.Add(finding);
+            }
+
+            /// <summary>
+            /// A single-record select without <c>firstonly</c>: the kernel opens a cursor and fetches a block of rows.
+            /// Reported only when the method never iterates the buffer with <c>next</c>, the select has no aggregate, and its
+            /// equality predicates do not cover a unique index (which already limits the result to one row).
+            /// </summary>
+            private void CheckFirstOnly(XppSelectStatement select, TableInfo table)
+            {
+                var root = select.Root;
+                if (select.IsWhileSelect || select.HasAggregate || table.Kind != "Table" || table.IsTemporary ||
+                    select.Options.Any(o => o.StartsWith("firstonly", StringComparison.OrdinalIgnoreCase) || o.Equals("firstfast", StringComparison.OrdinalIgnoreCase)) ||
+                    IsIteratedWithNext(root.Variable))
+                {
+                    return;
+                }
+
+                var equal = new HashSet<string>(select.PredicatesOn(root.Variable).Where(p => p.Kind == PredicateKind.Equal).Select(p => p.Field), StringComparer.OrdinalIgnoreCase);
+                if (table.UnreadableExtensions.Count > 0 || select.PredicatesOn(root.Variable).Any(p => !table.HasField(p.Field)))
+                {
+                    return; // incomplete metadata: uniqueness cannot be judged
+                }
+
+                var unique = table.Indexes.FirstOrDefault(i => i.Enabled && !i.AllowDuplicates && i.Fields.Count > 0 && i.Fields.All(equal.Contains));
+                if (unique != null)
+                {
+                    return;
+                }
+
+                var finding = NewFinding(PerformanceRules.MissingFirstOnly, select.Line);
+                finding.Title = $"Select on {table.Name} without firstonly";
+                finding.Evidence.Add($"{MethodDisplay} reads one {table.Name} record into {root.Variable} with a plain select (not while select) and no firstonly.");
+                finding.Evidence.Add($"The method never moves to the next row (no 'next {root.Variable}'), and the field list has no aggregate.");
+                finding.Evidence.Add(equal.Count == 0
+                    ? "The statement has no equality predicates, so more than one row can match."
+                    : $"Its equality predicates ({string.Join(", ", equal)}) do not cover a unique index of {table.Name}, so more than one row can match.");
+                finding.Evidence.Add("Statement: " + select.Text);
+                finding.Severity = FindingSeverity.Low;
+                finding.Confidence = FindingConfidence.High;
+                finding.Consequence = "Without firstonly the kernel opens a cursor and fetches a block of rows although only the first is used; SQL Server also cannot optimise for a single row.";
+                finding.NextStep = $"Add firstonly: select firstonly {(select.Options.Count > 0 ? string.Join(" ", select.Options) + " " : string.Empty)}{(root.FieldList != null ? string.Join(", ", root.FieldList) + " from " : string.Empty)}{root.Variable} …";
+                finding.Validation = "Compare the statement in a trace before and after (TOP 1 in the SQL text, fewer rows fetched). The result in X++ does not change: only the first row was used.";
+                finding.Checks.Add(new FindingCheck { Aspect = "Only the first row is used", Status = "established", Text = "No next on the buffer in this method." });
+                finding.Checks.Add(new FindingCheck { Aspect = "More than one row can match", Status = "established", Text = "No unique index is covered by the equality predicates." });
+                context.Add(finding);
+            }
+
+            private bool IsIteratedWithNext(string variable)
+            {
+                var tokens = analysis.Tokens;
+                for (var i = 0; i + 1 < tokens.Count; i++)
+                {
+                    if (tokens[i].Is("next") && tokens[i + 1].Is(variable))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+
+            /// <summary>
+            /// <c>select forupdate</c> into a buffer declared in this method that is never updated, deleted or written, and never
+            /// leaves the method: the update intent (and, with pessimistic concurrency, the update lock) is not needed.
+            /// </summary>
+            private void CheckUnusedForUpdate(XppSelectStatement select, TableInfo table)
+            {
+                var root = select.Root;
+                if (!select.Options.Contains("forupdate") || root?.Variable == null || table.Kind != "Table" || table.IsTemporary || !IsLocalVariable(root.Variable))
+                {
+                    return;
+                }
+
+                // Any method call on the buffer may write it (a table method such as doDeleteLen() updates or deletes 'this').
+                var usage = analysis.UsageOf(root.Variable);
+                if (usage.Escapes || usage.MethodsCalled.Count > 0)
+                {
+                    return;
+                }
+
+                var pessimistic = select.Options.Contains("pessimisticlock");
+                var finding = NewFinding(PerformanceRules.ForUpdateUnused, select.Line);
+                finding.Title = $"{table.Name} selected forupdate but never written";
+                finding.Evidence.Add($"{MethodDisplay} selects {root.Variable} ({table.Name}) forupdate{(pessimistic ? " with pessimisticlock" : string.Empty)}.");
+                finding.Evidence.Add($"{root.Variable} is declared in this method; no method is called on it (no update, delete or write), it is not passed on, returned or assigned to anything, and no field of it is assigned.");
+                finding.Evidence.Add("Statement: " + select.Text);
+                finding.Severity = pessimistic ? FindingSeverity.Medium : FindingSeverity.Low;
+                finding.Confidence = FindingConfidence.High;
+                finding.Consequence = pessimistic
+                    ? "pessimisticlock takes an update lock on every row read and holds it until the transaction ends, blocking other sessions that update or lock the same rows."
+                    : "Inside a transaction the rows are read for update: with pessimistic concurrency (the table's OccEnabled = No) they stay locked until the transaction ends; with optimistic concurrency the extra cost is small.";
+                finding.NextStep = "Remove forupdate (and pessimisticlock) from the statement, unless code added later is meant to write the record.";
+                finding.Validation = "Run the process and confirm the same result; with a SQL trace the statement no longer carries an update lock hint (UPDLOCK) under pessimistic concurrency.";
+                finding.Checks.Add(new FindingCheck { Aspect = "Record not written", Status = "established", Text = "Every use of the buffer in this method was found." });
+                finding.Checks.Add(new FindingCheck { Aspect = "Locking behaviour", Status = "unverified", Text = "Depends on the table's concurrency model and the caller's transaction." });
+                context.Add(finding);
+            }
+
+            /// <summary>Declared in the method body: not a parameter (written before the first brace) and not a class member.</summary>
+            private bool IsLocalVariable(string variable)
+            {
+                var tokens = analysis.Tokens;
+                var body = tokens.FindIndex(t => t.Is("{"));
+                if (body < 0)
+                {
+                    return false;
+                }
+
+                for (var i = 0; i < body; i++)
+                {
+                    if (tokens[i].Is(variable))
+                    {
+                        return false; // parameter: the caller owns the record
+                    }
+                }
+
+                for (var i = body + 1; i + 1 < tokens.Count; i++)
+                {
+                    var previous = tokens[i - 1];
+                    if (tokens[i].Is(variable) && previous.Kind == XppTokenKind.Identifier && analysis.VariableTypes.TryGetValue(variable, out var type) && previous.Is(type) &&
+                        (tokens[i + 1].Is(";") || tokens[i + 1].Is(",") || tokens[i + 1].Is("=")))
+                    {
+                        return true;
+                    }
+                }
+
+                return false; // a class member or undeclared
+            }
+
+            private static readonly HashSet<string> RowWrites = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "insert", "update", "delete", "doInsert", "doUpdate", "doDelete", "write",
+            };
+
+            /// <summary>insert/update/delete on a table buffer inside a loop: one round trip per iteration, a set-based candidate.</summary>
+            private void CheckWritesInLoops()
+            {
+                var tokens = analysis.Tokens;
+                var groups = new Dictionary<string, (XppLoop Loop, string Variable, TableInfo Table, List<(string Op, int Line)> Ops)>(StringComparer.OrdinalIgnoreCase);
+                for (var i = 0; i + 4 < tokens.Count; i++)
+                {
+                    var t = tokens[i];
+                    if (t.Kind != XppTokenKind.Identifier || (i > 0 && (tokens[i - 1].Is(".") || tokens[i - 1].Is("::"))) || !tokens[i + 1].Is(".") ||
+                        !RowWrites.Contains(tokens[i + 2].Text) || !tokens[i + 3].Is("(") || !tokens[i + 4].Is(")"))
+                    {
+                        continue;
+                    }
+
+                    var loop = analysis.LoopAt(t.Offset);
+                    if (loop == null || !analysis.VariableTypes.TryGetValue(t.Text, out var type))
+                    {
+                        continue;
+                    }
+
+                    var table = context.Repository.GetTable(type);
+                    if (table == null || table.Kind != "Table" || string.Equals(table.TableType, "InMemory", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    var key = loop.BodyStart + "|" + t.Text;
+                    if (!groups.TryGetValue(key, out var group))
+                    {
+                        groups[key] = group = (loop, t.Text, table, new List<(string, int)>());
+                    }
+
+                    group.Ops.Add((tokens[i + 2].Text, t.Line));
+                }
+
+                foreach (var group in groups.Values)
+                {
+                    var (loop, variable, table, ops) = group;
+                    var first = ops[0];
+                    var kinds = ops.Select(o => o.Op.ToLowerInvariant().Replace("do", string.Empty)).Distinct().ToList();
+                    var ownRow = loop.Kind == "while select" && loop.Variables.Contains(variable, StringComparer.OrdinalIgnoreCase);
+                    var finding = NewFinding(PerformanceRules.WriteInLoop, first.Line);
+                    finding.Title = ownRow
+                        ? $"{table.Name} {string.Join("/", kinds)} row by row in the while select over {variable}"
+                        : $"{table.Name}.{first.Op}() inside a {loop.Kind} loop";
+                    finding.Evidence.Add($"{MethodDisplay}: {string.Join(", ", ops.Select(o => $"{variable}.{o.Op}() on line {o.Line + 1}"))}, inside the {loop.Kind} loop that starts on line {loop.Line + 1}.");
+                    if (ownRow)
+                    {
+                        finding.Evidence.Add($"{variable} is the buffer the loop iterates: each row is read and then written back one at a time.");
+                    }
+
+                    var overridden = OverriddenDataMethods(table, kinds);
+                    if (overridden.Count > 0)
+                    {
+                        finding.Evidence.Add($"{table.Name} overrides {string.Join(", ", overridden.Select(m => m + "()"))}: a set-based statement or RecordInsertList on it also runs row by row unless skipDataMethods(true) is used, which skips that logic.");
+                    }
+
+                    if (table.IsTemporary)
+                    {
+                        finding.Evidence.Add($"{table.Name} is a {table.TableType} temporary table.");
+                    }
+
+                    finding.Severity = loop.Kind == "while select" ? FindingSeverity.High : FindingSeverity.Medium;
+                    finding.Confidence = FindingConfidence.High;
+                    finding.Consequence = "One database round trip per iteration (plus the table's insert/update/delete logic and its events): the cost grows linearly with the number of rows.";
+                    var advice = new List<string>();
+                    if (kinds.Contains("insert") || kinds.Contains("write"))
+                    {
+                        advice.Add("Collect new records in a RecordInsertList and call insertDatabase() once after the loop, or use insert_recordset when the values come from a select.");
+                    }
+
+                    if (kinds.Contains("update") || kinds.Contains("write"))
+                    {
+                        advice.Add(ownRow
+                            ? $"Check whether update_recordset {variable} setting … where … can replace the loop (the same where clause, values computed in SQL)."
+                            : "Check whether update_recordset can do the update set-based.");
+                    }
+
+                    if (kinds.Contains("delete"))
+                    {
+                        advice.Add($"Check whether delete_from {variable} where … can replace the loop.");
+                    }
+
+                    finding.NextStep = string.Join(" ", advice);
+                    if (overridden.Count > 0)
+                    {
+                        finding.NextStep += $" Because {table.Name} overrides {string.Join("/", overridden)}, first decide whether that logic must run for these rows.";
+                    }
+
+                    finding.Validation = "Trace the process with representative data: the statement count should drop from one per row to one (or a few) after the change, with the same data result.";
+                    finding.Checks.Add(new FindingCheck { Aspect = "Write inside the loop body", Status = "established", Text = "From the source structure." });
+                    finding.Checks.Add(new FindingCheck { Aspect = "Number of iterations", Status = "unverified", Text = "Depends on the data; a trace shows the actual execution count." });
+                    context.Add(finding);
+                }
+            }
+
+            /// <summary>Which of insert/update/delete the table's own code overrides (the platform then runs set-based statements row by row).</summary>
+            private List<string> OverriddenDataMethods(TableInfo table, IEnumerable<string> kinds)
+            {
+                var methods = context.TableSource(table)?.Methods;
+                if (methods == null)
+                {
+                    return new List<string>();
+                }
+
+                return kinds.Where(k => methods.Any(m => string.Equals(m.Name, k, StringComparison.OrdinalIgnoreCase) && !m.Path.Contains("/DataSources/"))).ToList();
+            }
+
+            /// <summary>
+            /// insert_recordset / update_recordset / delete_from on a table that overrides insert/update/delete, with no
+            /// skipDataMethods(true) on the buffer before it: the platform silently converts the statement to a row-by-row loop.
+            /// </summary>
+            private void CheckSetBasedOperations()
+            {
+                var tokens = analysis.Tokens;
+                for (var i = 0; i + 1 < tokens.Count; i++)
+                {
+                    var t = tokens[i];
+                    var op = t.Is("insert_recordset") ? "insert" : t.Is("update_recordset") ? "update" : t.Is("delete_from") ? "delete" : null;
+                    if (op == null || (i > 0 && tokens[i - 1].Is(".")))
+                    {
+                        continue;
+                    }
+
+                    var k = i + 1;
+                    while (k < tokens.Count && (tokens[k].Is("crosscompany") || tokens[k].Is("forupdate")))
+                    {
+                        k++;
+                    }
+
+                    if (k >= tokens.Count || tokens[k].Kind != XppTokenKind.Identifier || !analysis.VariableTypes.TryGetValue(tokens[k].Text, out var type))
+                    {
+                        continue;
+                    }
+
+                    var variable = tokens[k].Text;
+                    var table = context.Repository.GetTable(type);
+                    if (table == null || table.Kind != "Table")
+                    {
+                        continue;
+                    }
+
+                    var overridden = OverriddenDataMethods(table, new[] { op });
+                    if (overridden.Count == 0)
+                    {
+                        continue;
+                    }
+
+                    var skip = SkipDataMethodsBefore(variable, t.Offset);
+                    if (skip != false)
+                    {
+                        continue; // skipDataMethods(true), or an argument the scanner cannot evaluate
+                    }
+
+                    var loop = analysis.LoopAt(t.Offset);
+                    var finding = NewFinding(PerformanceRules.SetBasedDowngrade, t.Line);
+                    finding.Title = $"{t.Text} on {table.Name} runs row by row: {table.Name}.{op}() is overridden";
+                    finding.Evidence.Add($"{MethodDisplay} runs {t.Text} {variable} ({table.Name}) on line {t.Line + 1}.");
+                    finding.Evidence.Add($"{table.Name} overrides {op}(); the platform then executes the statement one record at a time so that the method runs for each row.");
+                    finding.Evidence.Add($"{variable}.skipDataMethods(true) is not called before the statement in this method.");
+                    if (loop != null)
+                    {
+                        finding.Evidence.Add($"The statement is inside a {loop.Kind} loop (line {loop.Line + 1}).");
+                    }
+
+                    finding.Severity = loop != null ? FindingSeverity.High : FindingSeverity.Medium;
+                    finding.Confidence = FindingConfidence.High;
+                    finding.Consequence = $"The statement looks set-based but costs one round trip (and one {op}() call) per affected row.";
+                    finding.NextStep = $"Read {table.Name}.{op}(). If its logic is not needed for these rows, call {variable}.skipDataMethods(true) before the statement (the logic is then skipped). If it is needed, the statement already runs row by row; keep it, or move the logic into the statement.";
+                    finding.Validation = "Trace the process: before the change the trace shows one statement per row; after it, a single set-based statement.";
+                    finding.Checks.Add(new FindingCheck { Aspect = $"{op}() overridden on {table.Name}", Status = "established", Text = "From the table's own code." });
+                    finding.Checks.Add(new FindingCheck { Aspect = "Other downgrade causes", Status = "unverified", Text = "Database log, alerts, delete actions, event handlers or Chain of Command in other models also force row-by-row execution." });
+                    context.Add(finding);
+                }
+            }
+
+            /// <summary>True: skipDataMethods(true) before the offset; null: called with a value the scanner cannot read; false: not called.</summary>
+            private bool? SkipDataMethodsBefore(string variable, int offset)
+            {
+                var tokens = analysis.Tokens;
+                bool? result = false;
+                for (var i = 0; i + 4 < tokens.Count && tokens[i].Offset < offset; i++)
+                {
+                    if (tokens[i].Is(variable) && tokens[i + 1].Is(".") && tokens[i + 2].Is("skipDataMethods") && tokens[i + 3].Is("("))
+                    {
+                        result = tokens[i + 4].Is("true") ? true : tokens[i + 4].Is("false") ? (bool?)false : null;
+                    }
+                }
+
+                return result;
+            }
+
+            /// <summary>
+            /// A dialog or prompt between ttsbegin and ttscommit: the transaction (and every lock it holds) stays open while
+            /// the user decides.
+            /// </summary>
+            private void CheckDialogsInTransaction()
+            {
+                var tokens = analysis.Tokens;
+                var depth = 0;
+                var ttsLine = -1;
+                var hits = new List<(string What, int Line)>();
+                for (var i = 0; i < tokens.Count; i++)
+                {
+                    var t = tokens[i];
+                    var member = i > 0 && (tokens[i - 1].Is(".") || tokens[i - 1].Is("::"));
+                    if (!member && t.Is("ttsbegin"))
+                    {
+                        if (depth++ == 0)
+                        {
+                            ttsLine = t.Line;
+                        }
+
+                        continue;
+                    }
+
+                    if (!member && (t.Is("ttscommit") || t.Is("ttsabort")))
+                    {
+                        depth = Math.Max(0, depth - 1);
+                        continue;
+                    }
+
+                    if (depth == 0 || i + 3 >= tokens.Count)
+                    {
+                        continue;
+                    }
+
+                    if (t.Is("Box") && tokens[i + 1].Is("::") && tokens[i + 3].Is("("))
+                    {
+                        hits.Add(("Box::" + tokens[i + 2].Text + "()", t.Line));
+                    }
+                    else if (t.Kind == XppTokenKind.Identifier && tokens[i + 1].Is(".") && tokens[i + 3].Is("(") && !member)
+                    {
+                        var call = tokens[i + 2].Text;
+                        analysis.VariableTypes.TryGetValue(t.Text, out var type);
+                        var isDialog = type != null && (type.StartsWith("Dialog", StringComparison.OrdinalIgnoreCase) || type.Equals("FormRun", StringComparison.OrdinalIgnoreCase));
+                        if ((isDialog && (call.Equals("run", StringComparison.OrdinalIgnoreCase) || call.Equals("wait", StringComparison.OrdinalIgnoreCase))) ||
+                            call.Equals("prompt", StringComparison.OrdinalIgnoreCase))
+                        {
+                            hits.Add((t.Text + "." + call + "()", t.Line));
+                        }
+                    }
+                }
+
+                if (hits.Count == 0)
+                {
+                    return;
+                }
+
+                var finding = NewFinding(PerformanceRules.DialogInTransaction, hits[0].Line);
+                finding.Title = $"User interaction inside a transaction: {hits[0].What}";
+                finding.Evidence.Add($"{MethodDisplay} opens a transaction with ttsbegin on line {ttsLine + 1}.");
+                finding.Evidence.Add($"Before the matching ttscommit it waits for the user: {string.Join(", ", hits.Select(h => $"{h.What} on line {h.Line + 1}"))}.");
+                finding.Severity = FindingSeverity.High;
+                finding.Confidence = FindingConfidence.High;
+                finding.Consequence = "Every lock taken in the transaction is held while the dialog is open (seconds to minutes), blocking other users and batch jobs that touch the same rows.";
+                finding.NextStep = "Ask the user before ttsbegin (or after ttscommit), and keep the transaction to the database work only.";
+                finding.Validation = "Open the dialog and, from another session, update a record the transaction has written: it waits until the dialog is closed. After the change it does not.";
+                finding.Checks.Add(new FindingCheck { Aspect = "Dialog between ttsbegin and ttscommit", Status = "established", Text = "From the source structure of this method." });
+                finding.Checks.Add(new FindingCheck { Aspect = "Locks held at that point", Status = "unverified", Text = "Depends on what the transaction wrote or locked before the dialog." });
                 context.Add(finding);
             }
 

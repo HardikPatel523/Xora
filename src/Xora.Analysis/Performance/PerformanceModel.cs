@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Xora.Core;
 using Xora.Metadata;
 
 namespace Xora.Analysis.Performance
@@ -34,11 +35,21 @@ namespace Xora.Analysis.Performance
         public const string FormUnconstrainedRoot = "form-unconstrained-root";
         public const string FormDisplayMethod = "form-display-method";
         public const string FormRepeatedQuery = "form-repeated-query";
+        public const string MissingFirstOnly = "missing-firstonly";
+        public const string ForUpdateUnused = "forupdate-unused";
+        public const string WriteInLoop = "write-in-loop";
+        public const string SetBasedDowngrade = "setbased-downgrade";
+        public const string DialogInTransaction = "dialog-in-transaction";
+        public const string UnusedMethod = "unused-method";
+        public const string UnusedClass = "unused-class";
+        public const string TestOnlyMethod = "test-only-method";
 
         public const string CategoryIndex = "Index coverage";
         public const string CategoryLoops = "Loops and repeated lookups";
         public const string CategoryFetch = "Record fetch";
+        public const string CategoryWrites = "Writes and transactions";
         public const string CategoryForms = "Forms, views and queries";
+        public const string CategoryUnused = "Unused code";
 
         /// <summary>
         /// Preview rules: heuristics whose evidence is weaker (code can change what runs at form startup; callers can add
@@ -56,7 +67,15 @@ namespace Xora.Analysis.Performance
                 case SelectInLoop:
                 case LookupInLoop:
                 case RepeatedLookup: return CategoryLoops;
-                case BroadFetch: return CategoryFetch;
+                case BroadFetch:
+                case MissingFirstOnly:
+                case ForUpdateUnused: return CategoryFetch;
+                case WriteInLoop:
+                case SetBasedDowngrade:
+                case DialogInTransaction: return CategoryWrites;
+                case UnusedMethod:
+                case UnusedClass:
+                case TestOnlyMethod: return CategoryUnused;
                 default: return CategoryForms;
             }
         }
@@ -184,6 +203,15 @@ namespace Xora.Analysis.Performance
 
         public IReadOnlyList<ProjectElement> ProjectElements { get; set; } = new ProjectElement[0];
 
+        /// <summary>Run the performance rules (index coverage, loops, fetches, writes, forms).</summary>
+        public bool PerformanceRules { get; set; } = true;
+
+        /// <summary>
+        /// Collect the classes and tables in scope (<see cref="PerformanceScanResult.CodeInventory"/>) for the unused-code
+        /// analysis, which runs afterwards against the cross-reference database.
+        /// </summary>
+        public bool CollectInventory { get; set; }
+
         public int MaxFindings { get; set; } = 2000;
 
         public int MaxGaps { get; set; } = 5000;
@@ -196,6 +224,9 @@ namespace Xora.Analysis.Performance
         public int Total { get; set; }
 
         public string Current { get; set; }
+
+        /// <summary>What Done/Total count: null for files, <c>cross-references</c> for the unused-code lookup.</summary>
+        public string Phase { get; set; }
     }
 
     public sealed class PerformanceScanResult
@@ -234,5 +265,60 @@ namespace Xora.Analysis.Performance
         public List<CoverageGap> Gaps { get; } = new List<CoverageGap>();
 
         public List<string> Notes { get; } = new List<string>();
+
+        /// <summary>Whether the performance rules ran (false for an unused-code-only scan).</summary>
+        public bool PerformanceRulesRun { get; set; } = true;
+
+        /// <summary>Classes and tables in scope with their methods, when <see cref="PerformanceScanRequest.CollectInventory"/> is set.</summary>
+        public List<CodeElement> CodeInventory { get; } = new List<CodeElement>();
+
+        /// <summary>Instance calls <c>x.name(</c> found in the scanned code: method name → first method making such a call.</summary>
+        public Dictionary<string, string> CallSites { get; } = new Dictionary<string, string>(System.StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Unused code: null when it was not requested; otherwise what was checked.</summary>
+        public UnusedCodeSummary Unused { get; set; }
+    }
+
+    /// <summary>A class or table in scope: its declaration and root methods (from the element XML).</summary>
+    public sealed class CodeElement
+    {
+        /// <summary><c>/Classes/C</c> or <c>/Tables/T</c>.</summary>
+        public string Id { get; set; }
+
+        public string Name { get; set; }
+
+        /// <summary><c>Class</c> or <c>Table</c>.</summary>
+        public string Kind { get; set; }
+
+        public string File { get; set; }
+
+        public string Declaration { get; set; }
+
+        public List<MethodSource> Methods { get; } = new List<MethodSource>();
+    }
+
+    /// <summary>What the unused-code analysis checked (for the Coverage panel and the report).</summary>
+    public sealed class UnusedCodeSummary
+    {
+        public bool Available { get; set; }
+
+        /// <summary>Why the analysis did not run (no cross-reference database, …).</summary>
+        public string Problem { get; set; }
+
+        public string Source { get; set; }
+
+        public int ElementsChecked { get; set; }
+
+        public int MethodsChecked { get; set; }
+
+        /// <summary>Methods left out because something outside the code may call them (overrides, attributes, kernel methods, CoC, …).</summary>
+        public int MethodsExcluded { get; set; }
+
+        /// <summary>Unused-code findings found (before any cap on what is returned).</summary>
+        public int Found { get; set; }
+
+        public Dictionary<string, int> ExcludedBy { get; } = new Dictionary<string, int>();
+
+        public long ElapsedMilliseconds { get; set; }
     }
 }

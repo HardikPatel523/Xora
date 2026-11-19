@@ -103,6 +103,18 @@
           <LocCanonicalName>.Xora.PerformanceLens</LocCanonicalName>
         </Strings>
       </Button>
+      <!-- Find Unused Code: Performance Lens with the unused-code option (cross-reference database). -->
+      <Button guid="guidXoraCmdSet" id="cmdFindUnusedCode" priority="0x0106" type="Button">
+        <Parent guid="guidXoraCmdSet" id="XoraMenuGroup" />
+        <Icon guid="ImageCatalogGuid" id="FindSymbol" />
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <CommandFlag>AllowParams</CommandFlag>
+        <Strings>
+          <ButtonText>Find Unused Code</ButtonText>
+          <CanonicalName>.Xora.FindUnusedCode</CanonicalName>
+          <LocCanonicalName>.Xora.FindUnusedCode</LocCanonicalName>
+        </Strings>
+      </Button>
       <!-- Model & Package Dependencies from the installed model descriptors (read-only). -->
       <Button guid="guidXoraCmdSet" id="cmdModelDependencies" priority="0x0107" type="Button">
         <Parent guid="guidXoraCmdSet" id="XoraMenuGroup" />
@@ -168,6 +180,7 @@
       <IDSymbol name="cmdShowHistoryContext" value="0x0105" />
       <IDSymbol name="cmdPerformanceLens" value="0x0106" />
       <IDSymbol name="cmdModelDependencies" value="0x0107" />
+      <IDSymbol name="cmdFindUnusedCode" value="0x0108" />
     </GuidSymbol>
   </Symbols>
 </CommandTable>

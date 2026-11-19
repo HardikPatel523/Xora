@@ -251,6 +251,26 @@ namespace Xora.Core
         /// (field group, index, control, data source, …).
         /// </summary>
         Task<IReadOnlyList<XRefName>> FindNamesEndingWithAsync(IReadOnlyCollection<string> elementNames, string lastSegment, int maxResults, CancellationToken cancellationToken);
+
+        /// <summary>
+        /// For each of <paramref name="ids"/>: up to <paramref name="maxSourcesPerTarget"/> distinct other names that reference it
+        /// (every kind except tags; self-references left out), and whether it is itself the source of a recorded override or
+        /// attribute reference. Used by the unused-code analysis.
+        /// </summary>
+        Task<XRefUsage> GetUsageAsync(IReadOnlyCollection<int> ids, int maxSourcesPerTarget, CancellationToken cancellationToken);
+    }
+
+    /// <summary>Inbound references (sampled per target) and outbound override/attribute flags for a set of names.</summary>
+    public sealed class XRefUsage
+    {
+        /// <summary>Target id → referencing names (at most the requested number per target).</summary>
+        public Dictionary<int, List<XRefName>> Sources { get; } = new Dictionary<int, List<XRefName>>();
+
+        /// <summary>Names that are the source of a MethodOverride reference: they override or implement another method.</summary>
+        public HashSet<int> Overriding { get; } = new HashSet<int>();
+
+        /// <summary>Names that are the source of an Attribute reference: they carry an attribute.</summary>
+        public HashSet<int> Attributed { get; } = new HashSet<int>();
     }
 
     /// <summary>Classifies modules (packages) as custom or Microsoft and identifies test models.</summary>

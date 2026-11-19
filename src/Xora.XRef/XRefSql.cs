@@ -258,6 +258,24 @@ namespace Xora.XRef
             string.Join(" OR ", Enumerable.Range(0, prefixes).Select(i => "n.Path LIKE @p" + i + " ESCAPE N'\\'")) +
             ") AND n.Path NOT LIKE N'%?%' AND n.Path LIKE @suffix ESCAPE N'\\' ORDER BY n.Path;";
 
+        /// <summary>
+        /// Distinct referencing names per target, at most @perTarget each (ROW_NUMBER per target, so a heavily used target
+        /// cannot crowd out the others in the batch). Self-references and tags are left out. Uses the References_TargetId index.
+        /// Parameters: @t0.. (target name ids), @perTarget.
+        /// </summary>
+        public static string InboundSample(int targets) =>
+            Preamble +
+            "WITH x AS (SELECT DISTINCT r.TargetId, r.SourceId FROM dbo.[References] r " +
+            "WHERE r.TargetId IN (" + Params("t", targets) + ") AND r.SourceId <> r.TargetId AND r.Kind <> 9), " +
+            "y AS (SELECT x.TargetId, x.SourceId, s.Path, s.ModuleId, ROW_NUMBER() OVER (PARTITION BY x.TargetId ORDER BY x.SourceId) AS Rn " +
+            "FROM x JOIN dbo.Names s ON s.Id = x.SourceId) " +
+            "SELECT TargetId, SourceId, Path, ModuleId FROM y WHERE Rn <= @perTarget;";
+
+        /// <summary>Which of the given names are the source of a MethodOverride (10) or Attribute (7) reference. Parameters: @s0...</summary>
+        public static string OverrideAndAttributeSources(int sources) =>
+            Preamble +
+            "SELECT DISTINCT r.SourceId, r.Kind FROM dbo.[References] r WHERE r.SourceId IN (" + Params("s", sources) + ") AND r.Kind IN (7, 10);";
+
         public const string NamesByPrefix =
             Preamble +
             "SELECT TOP (@max) n.Id, n.Path, n.ModuleId FROM dbo.Names n " +
