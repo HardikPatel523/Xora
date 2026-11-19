@@ -79,7 +79,7 @@ Index coverage compares predicates with the **ordered keys** of each index: equa
 
 ### Runtime trace import (preview)
 
-The **Trace** view imports observed timings. Trace Parser's native formats could not be verified on the reference VM (Trace Parser is only present there as an uninstalled `C:\PerfSDK\PerfTools\traceparser.msi`), so Xora reads a documented CSV: **Xora trace CSV v1**.
+The **Trace** view imports observed timings. Trace Parser's native formats could not be verified (Trace Parser was not installed on the development VM), so Xora reads a documented CSV: **Xora trace CSV v1**.
 
 - UTF-8 (BOM optional), comma-separated, RFC 4180 quoting (quoted fields may contain commas, quotes `""` and line breaks), one header row. Header names are case-insensitive; spaces and underscores are ignored.
 - **Required:** `Type` (`X++` or `SQL`), `Name` (an X++ method such as `CustTable::find`, `SalesFormLetter.run`, `Dynamics.AX.Application.SalesFormLetter::run`, or the SQL text) and one inclusive duration: `InclusiveMs`, `InclusiveUs`, `DurationMs` or `DurationUs`.
