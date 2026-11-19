@@ -10,6 +10,11 @@
     <FileVersion>0.9.0.0</FileVersion>
     <InformationalVersion>0.9.0-preview</InformationalVersion>
     <Deterministic>true</Deterministic>
+    <!-- Published binaries must not carry the build machine's paths (PDB path in the DLL, source paths in the PDB). -->
+    <PathMap>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)'))=/_/</PathMap>
+    <!-- Source Link would embed the local path and the repository URL in every PDB shipped in the VSIX. -->
+    <EnableSourceLink>false</EnableSourceLink>
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
     <NoWarn>$(NoWarn);NU1604;NU1701</NoWarn>
   </PropertyGroup>
