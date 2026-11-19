@@ -3,12 +3,12 @@
   VSIX identity. KEEP Identity/@Id STABLE FOREVER: Visual Studio and the Marketplace treat a different Id as a
   different extension, so upgrades would stop working.
     Id:        Xora.XppDeveloperIntelligence.00d1acd9-cd1d-409c-8f2f-b402bc12334f
-    Publisher: temporary development value until the final publisher identity is approved.
+    Publisher: display name of the Visual Studio Marketplace publisher HardikPatel523 (Hardik Patel).
   Identity/@Version must be numeric (System.Version); the product version is 0.9.0-preview.
 -->
 <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011" xmlns:d="http://schemas.microsoft.com/developer/vsx-schema-design/2011">
   <Metadata>
-    <Identity Id="Xora.XppDeveloperIntelligence.00d1acd9-cd1d-409c-8f2f-b402bc12334f" Version="0.9.0" Language="en-US" Publisher="Xora (development build - publisher TBD)" />
+    <Identity Id="Xora.XppDeveloperIntelligence.00d1acd9-cd1d-409c-8f2f-b402bc12334f" Version="0.9.0" Language="en-US" Publisher="Hardik Patel" />
     <DisplayName>Xora — X++ Developer Intelligence</DisplayName>
     <Description xml:space="preserve">Visual Intelligence for X++ Developers. Dependencies and Flow views for Dynamics 365 Finance &amp; Operations: callers, calls, Chain of Command wrappers, event handlers, overrides, element dependencies, impact analysis (everything a change to a method, field, EDT or enum value can affect, up to the entry points to retest), code flow and relations between components from your local cross-reference database, and per-part change history (methods, fields, field groups, controls, …) from your local Git repository; Performance Lens (static review of a model's X++ queries, loops and forms, with optional trace import) and model &amp; package dependency graphs from the installed descriptors. 0.9.0-preview — runs entirely locally, read-only, no telemetry.</Description>
     <Icon>Resources\XoraIcon.png</Icon>

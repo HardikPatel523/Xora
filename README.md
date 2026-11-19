@@ -134,7 +134,7 @@ The VSIX supports **Visual Studio 2022, Visual Studio 2026 and later**. Developm
 
 - VSIX Id: `Xora.XppDeveloperIntelligence.00d1acd9-cd1d-409c-8f2f-b402bc12334f`. **Never change it**: upgrades depend on it.
 - Package GUID `52d29363-de4d-4121-9ff4-6d4d9f234cf6`; command set `3c568d12-d1a9-430c-ab02-23b03ff2dc4b`.
-- Publisher is a temporary development value until the final publisher is approved.
+- Publisher: Hardik Patel (Visual Studio Marketplace publisher ID `HardikPatel523`).
 
 ## Principles
 
