@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    UDE Manager engine: environments, PAC CLI authentication and deployment, Azure DevOps pipelines, history.
+    No Visual Studio dependency, so everything here is unit-testable. This is the only Xora assembly that makes
+    network calls (PAC CLI processes, tenant discovery, Azure DevOps REST), and only when the developer asks for it.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <RootNamespace>Xora.Ude</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System.Web.Extensions" />
+    <Reference Include="System.Security" />
+    <Reference Include="System.Net.Http" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
+    <Reference Include="System.Xml.Linq" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Xora.Core\Xora.Core.csproj" />
+    <ProjectReference Include="..\Xora.Environment\Xora.Environment.csproj" />
+    <ProjectReference Include="..\Xora.Metadata\Xora.Metadata.csproj" />
+  </ItemGroup>
+</Project>

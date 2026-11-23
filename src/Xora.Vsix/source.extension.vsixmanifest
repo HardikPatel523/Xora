@@ -4,16 +4,18 @@
   different extension, so upgrades would stop working.
     Id:        Xora.XppDeveloperIntelligence.00d1acd9-cd1d-409c-8f2f-b402bc12334f
     Publisher: display name of the Visual Studio Marketplace publisher HardikPatel523 (Hardik Patel).
-  Identity/@Version must be numeric (System.Version); the product version is 0.10.0-preview.
+  Identity/@Version must be numeric (System.Version); the product version is 0.11.3-preview.
 -->
 <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011" xmlns:d="http://schemas.microsoft.com/developer/vsx-schema-design/2011">
   <Metadata>
-    <Identity Id="Xora.XppDeveloperIntelligence.00d1acd9-cd1d-409c-8f2f-b402bc12334f" Version="0.10.0" Language="en-US" Publisher="Hardik Patel" />
+    <Identity Id="Xora.XppDeveloperIntelligence.00d1acd9-cd1d-409c-8f2f-b402bc12334f" Version="0.11.3" Language="en-US" Publisher="Hardik Patel" />
     <DisplayName>Xora — X++ Developer Intelligence</DisplayName>
-    <Description xml:space="preserve">Visual Intelligence for X++ developers on Dynamics 365 Finance &amp; Operations and Supply Chain Management. Impact: everything a change to a method, field, EDT or enum value can affect, up to the entry points to retest. Flow: code flow with Chain of Command, event handlers and implementations. Relations between components and per-part change history from local Git. Performance Lens: a static review of a model's queries, loops and forms (index coverage, selects in loops, deep joins, per-row display methods) with evidence and next steps, plus trace import (preview). Model &amp; package dependency graph from the installed descriptors. Runs entirely locally and read-only; no telemetry.</Description>
+    <!-- Marketplace limits (checked by build.ps1): Description <= 200 characters (the listing cuts it there; the
+         long text is docs/marketplace/overview.md), at most 10 Tags, DisplayName <= 100 characters. -->
+    <Description xml:space="preserve">X++ developer intelligence for Dynamics 365 Finance &amp; Operations: change impact, code flow, relations, Git history, Performance Lens, model dependencies and UDE deployment, in Visual Studio.</Description>
     <Icon>Resources\XoraIcon.png</Icon>
     <PreviewImage>Resources\XoraIcon.png</PreviewImage>
-    <Tags>X++, Dynamics 365, Finance and Operations, D365FO, Supply Chain Management, call graph, method map, code navigation, performance, model dependencies</Tags>
+    <Tags>X++, Dynamics 365, D365FO, Finance and Operations, Supply Chain Management, impact analysis, code navigation, performance, model dependencies, UDE</Tags>
     <Preview>true</Preview>
   </Metadata>
   <Installation>

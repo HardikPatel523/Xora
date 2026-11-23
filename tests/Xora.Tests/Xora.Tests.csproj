@@ -12,6 +12,9 @@
   </ItemGroup>
   <ItemGroup>
     <Reference Include="System.Web.Extensions" />
+    <Reference Include="System.Net.Http" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Xora.Core\Xora.Core.csproj" />
@@ -20,5 +23,6 @@
     <ProjectReference Include="..\..\src\Xora.XRef\Xora.XRef.csproj" />
     <ProjectReference Include="..\..\src\Xora.Analysis\Xora.Analysis.csproj" />
     <ProjectReference Include="..\..\src\Xora.Visualization\Xora.Visualization.csproj" />
+    <ProjectReference Include="..\..\src\Xora.Ude\Xora.Ude.csproj" />
   </ItemGroup>
 </Project>

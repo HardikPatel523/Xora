@@ -2,7 +2,7 @@
 
 *Visual Intelligence for X++ Developers.* A Visual Studio extension for Dynamics 365 Finance & Operations / SCM developers.
 
-**Status: 0.10.0-preview prototype.** Entry points: **Xora › Show in Xora** (X++ editor right-click or Extensions menu), **Xora › Show History**, **Extensions › Xora › Performance Lens**, **Extensions › Xora › Find Unused Code** and **Extensions › Xora › Model Dependencies**, and six tabs in the Xora window (Impact, Flow, Relations, History, Performance, Models):
+**Status: 0.11.3-preview prototype.** Entry points: **Xora › Show in Xora** (X++ editor right-click or Extensions menu), **Xora › Show History**, **Extensions › Xora › Performance Lens**, **Extensions › Xora › Find Unused Code**, **Extensions › Xora › Model Dependencies** and **Extensions › Xora › UDE Manager** (its own window; see [UDE Manager](#ude-manager)), and six tabs in the Xora window (Impact, Flow, Relations, History, Performance, Models):
 - **Impact:** everything a change can affect, followed upward level by level to the entry points a tester can run.
   - **What you can analyse:** a method, a whole element (class, table, form, data entity, view, query, map, EDT, enum, extension, menu item, …), or any named part of it: a field, field group, index, relation, data source, control, mapping or enum value. Pick it in the left column.
   - **What is followed:** callers of methods; code and metadata that use fields, field groups, controls and data sources; fields typed by an EDT or enum; EDTs that extend it; views and queries over it; derived classes.
@@ -122,6 +122,18 @@ Select a model or package and see what it depends on, what depends on it, and wh
 - **Metadata requirements:** on a cloud-hosted/OneBox VM, PackagesLocalDirectory (from web.config or the default paths). In UDE, the custom metadata folder (`ModelStoreFolder`) and the reference (Microsoft) metadata folders from the XPPConfig file; if only one is found, Microsoft packages can show as *not installed*. UDE detection is implemented but not yet validated.
 - Read-only: the graph never builds, synchronizes the database or deploys.
 
+## UDE Manager
+
+**Extensions › Xora › UDE Manager** opens a dockable window with three views:
+
+- **Workspace:** your Unified Developer Environments as cards. Each card shows the account that actually signed in, the tenant (read from the environment and pinned), the F&O application version, and the connection status from a real check.
+- **Deploy:** model (suggested from the active project), a package (or *compile & deploy* for X++ solution folders), one or more targets, Incremental / Full / Sync only, and database sync. The view also shows readiness checks, the exact command, a confirmation that lists each tenant, and live per-target stages.
+- **Activity:** searchable history of the deployments started from Xora, with logs, operation IDs and retry.
+
+Each environment signs in with its own Microsoft account, independent of Visual Studio's account, through a Power Platform CLI auth profile (MFA and Conditional Access apply; tokens stay in PAC CLI's protected cache). Deployment uses the documented `pac package deploy --package-type erp` (or an Azure DevOps pipeline). Visual Studio's own *Deploy to online environment* has no public API and is not automated. Models installed on a classic development VM deploy directly: Xora packages the latest build with Microsoft's own packaging tools, converts it to a unified package (`ModelUtil.exe -convertToUnifiedPackage`) and deploys it with Package Deployer. Requires the [Power Platform CLI](https://aka.ms/PowerAppsCLI) for Windows. When it is missing, UDE Manager installs Microsoft's Windows build for your user, after you accept its license. It needs no administrator rights.
+
+Full guide, Microsoft capability findings, security and limitations: [docs/UDE-MANAGER.md](docs/UDE-MANAGER.md).
+
 ## Build
 
 ```powershell
@@ -142,7 +154,8 @@ The VSIX supports **Visual Studio 2022, Visual Studio 2026 and later**. Developm
 | `Xora.Analysis` | `ImpactService` / `ImpactPaths`: Impact (dependents up to entry points; CoC, handlers, interface/base dispatch; parts). `StructureMapService`: Flow, methods with code previews, expandable into their calls and possible implementations. `ElementMapService` (used by Relations) and `MethodMapService` (former Dependencies map). `Performance/`: Performance Lens rules (`PerformanceLensService`, `IndexCoverage`, `PerformanceScope`), unused code (`UnusedCodeService`) and trace import (`TraceCsvParser`, `TraceNameResolver`, `TraceCorrelation`). `Models/`: `ModelDependencyService` (model and package graph, cycles) |
 | `Xora.Navigation` | Editor context and navigation (including a line offset inside a method); `ProjectAccess` finds the active D365 project through DTE; `D365ToolsAdapter` is the only (reflection-based) touch point with the D365 tools |
 | `Xora.Visualization` | WebView2 host, validated message bridge, payloads for the page (`ImpactPayload`, `PerformancePayload`, `ModelGraphPayload`), bundled graph app (`web/`) |
-| `Xora.Vsix` | Package, commands, tool window, options, controller (`MethodMapController` with `.Performance` and `.Models` parts) |
+| `Xora.Ude` | UDE Manager engine (no Visual Studio dependency): environments, history and preferences store, DPAPI secret store, PAC CLI runner and output parsing, per-environment auth, tenant discovery, deployment providers (PAC CLI, Azure DevOps), sequential multi-target orchestrator, readiness checks, model discovery, page message validation |
+| `Xora.Vsix` | Package, commands, tool windows, options, controllers (`MethodMapController` with `.Performance` and `.Models` parts; `UdeManagerController`) |
 | `tests/Xora.Tests` | Unit tests (Performance Lens, trace import and model graph use sanitized metadata fixtures written by `MetadataFixture`) and integration tests against the local DYNAMICSXREFDB and installed metadata (read-only) |
 
 ## Identity
@@ -153,7 +166,7 @@ The VSIX supports **Visual Studio 2022, Visual Studio 2026 and later**. Developm
 
 ## Principles
 
-- Local only. Xora has no telemetry, no backend, and makes no network calls; graph assets are bundled.
+- Local only. Xora has no telemetry and no backend; graph assets are bundled. The analysis features make no network calls. UDE Manager contacts only the environments and the Azure DevOps organization you register, through PAC CLI and HTTPS, and only for your actions (plus a read-only re-check of stale connections when its window opens).
 - It issues read-only, parameterized, cancellable SQL only. Performance Lens and Model Dependencies read metadata files and imported traces only; they never change code, metadata, indexes or the database.
 - It does not redistribute Microsoft assemblies. WebView2 and the D365 tools are used from the existing installation.
 - It never presents static references as guaranteed runtime behavior.

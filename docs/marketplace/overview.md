@@ -9,11 +9,17 @@ Xora adds an **Xora** window to Visual Studio that answers the questions you ask
 ### Impact
 Everything a change to a method, element, field, field group, control, EDT or enum value can affect, followed level by level up to the **entry points a tester can run**: menu items, forms, data entities, services, batch jobs, reports, workflows and tests. Every item shows the chain from your change to it. Chain of Command wrappers, event handlers and interface or base-class dispatch are included and labelled. Copy the list for a test plan or a pull request.
 
+![Impact of table FMVehicle](screenshots/01-impact.png)
+
 ### Flow
 Every method of a class, table or form with its code. Expand a method into the methods it calls, in source order, with the possible implementations of interface and abstract calls.
 
+![Flow of class FMTotalsEngine](screenshots/02-flow.png)
+
 ### Relations
 Enter up to 20 components and see how they relate: direct links and the elements in between, with the actual references behind each line.
+
+![Relations between FleetManagement components](screenshots/03-relations.png)
 
 ### History
 Who changed an element, or a single part of it (a method, field, field group, index, control, …), when, and what changed, from your local Git repository. Side-by-side or inline diffs. Read-only.
@@ -29,10 +35,23 @@ A static performance review of a model, or of the elements of your active projec
 
 Every finding has its evidence, likely consequence, a concrete next step and how to verify it. Severity and confidence are shown separately. What the scanner cannot understand (dynamic queries, OR conditions, missing metadata) is listed as a coverage gap, never guessed. Open the source at the reported line or the designer, filter, and copy findings as Markdown.
 
+![Performance Lens: a select inside a while select](screenshots/04-performance-lens-loop-finding.png)
+
+![Performance Lens: a grid display method that queries per row](screenshots/05-performance-lens-form-finding.png)
+
 **Trace import (preview):** import observed X++ and SQL timings from a documented CSV format to see hotspots, a call tree, and observed timings next to matching findings.
+
+![Trace import with the bundled sample](screenshots/06-trace-import.png)
 
 ### Model & Package Dependencies
 Select a model or package and see what it depends on and what depends on it, directly or transitively, from the installed model descriptors. Click a line to see the descriptor entries behind it. Unresolved references, ambiguous names and package cycles are flagged.
+
+![Direct dependencies of model FleetManagement](screenshots/07-model-dependencies.png)
+
+![Transitive dependencies of model FleetManagement](screenshots/08-model-dependencies-transitive.png)
+
+### UDE Manager (preview)
+A dedicated window (*Extensions › Xora › UDE Manager*) for your Unified Developer Environments. Register several UDEs, each signed in with its own Microsoft account and tenant through the Power Platform CLI. Deploy a model package to one or more of them: full or incremental, with or without database synchronization. On a classic development VM, deploy the latest build of an installed model directly: Xora packages it with Microsoft's own tools and converts it to a unified package. Before each deployment, Xora checks that the target's tenant and account are still the ones you registered. Progress shows only the stages the CLI reports. A deployment counts as succeeded only when the service confirms it. Every run is kept in a searchable history with its log. For team or CI deployments, UDE Manager can queue your Azure DevOps pipeline instead.
 
 ## Getting started
 
@@ -45,10 +64,11 @@ Select a model or package and see what it depends on and what depends on it, dir
 - A development configuration with a cross-reference database (DYNAMICSXREFDB) for Impact, Flow, Relations and unused code; build with cross-references enabled.
 - Installed metadata (PackagesLocalDirectory) for Performance Lens and Model Dependencies; local Git for History.
 - Microsoft Edge WebView2 Runtime (installed with Visual Studio).
+- UDE Manager: the Power Platform CLI (UDE Manager installs Microsoft's Windows build for you after you accept its license, or get it from https://aka.ms/PowerAppsCLI) and the System Administrator role in each environment, or an Azure DevOps pipeline for pipeline deployments.
 
 ## Privacy
 
-Xora runs entirely on your machine. It has no telemetry and no backend, and makes no network calls. It reads the cross-reference database with read-only queries and reads metadata, Git history and imported traces locally. It never changes code, metadata, indexes or the database.
+Xora has no telemetry and no backend. Its analysis runs entirely on your machine and makes no network calls. Only UDE Manager connects out, and only to the environments and Azure DevOps organization you register, when you ask it to. Sign-in tokens stay in the Power Platform CLI's encrypted cache, and an Azure DevOps token is stored encrypted for your Windows account. Xora reads the cross-reference database with read-only queries and reads metadata, Git history and imported traces locally. It never changes code, metadata, indexes or the database.
 
 ## Preview
 

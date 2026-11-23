@@ -27,14 +27,18 @@ namespace Xora.Vsix
         public const int PerformanceLens = 0x0106;
         public const int ModelDependencies = 0x0107;
         public const int FindUnusedCode = 0x0108;
+        public const int UdeManager = 0x0109;
 
-        public const string Version = "0.10.0-preview";
+        public const string UdeToolWindowString = "6f0b8a52-3c41-4d7e-9a9e-2b8f1c7d5e13";
+
+        public const string Version = "0.11.3-preview";
     }
 
     [PackageRegistration(UseManagedResourcesOnly = true, AllowsBackgroundLoading = true)]
     [InstalledProductRegistration("Xora — X++ Developer Intelligence", "Visual Intelligence for X++ Developers", XoraIds.Version)]
     [ProvideMenuResource("Menus.ctmenu", 1)]
     [ProvideToolWindow(typeof(MethodMapToolWindow), Style = VsDockStyle.MDI, MultiInstances = false)]
+    [ProvideToolWindow(typeof(UdeManagerToolWindow), Style = VsDockStyle.MDI, MultiInstances = false)]
     [ProvideOptionPage(typeof(XoraOptions), "Xora", "General", 0, 0, true)]
     [ProvideUIContextRule(XoraIds.XppEditorUIContextString,
         name: "Xora: X++ editor active",
@@ -46,6 +50,8 @@ namespace Xora.Vsix
     {
         internal MethodMapController Controller { get; private set; }
 
+        internal UdeManagerController Ude { get; private set; }
+
         internal XoraOptions Options => (XoraOptions)GetDialogPage(typeof(XoraOptions));
 
         protected override async Task InitializeAsync(CancellationToken cancellationToken, IProgress<ServiceProgressData> progress)
@@ -55,6 +61,7 @@ namespace Xora.Vsix
             XoraLog.Info("Xora " + XoraIds.Version + " loaded in " + System.Diagnostics.Process.GetCurrentProcess().MainModule?.FileVersionInfo.ProductVersion);
 
             Controller = new MethodMapController(this);
+            Ude = new UdeManagerController(this);
             if (await GetServiceAsync(typeof(IMenuCommandService)) is OleMenuCommandService commands)
             {
                 CommandHandlers.Register(this, commands);
@@ -66,6 +73,7 @@ namespace Xora.Vsix
             if (disposing)
             {
                 Controller?.Dispose();
+                Ude?.Dispose();
             }
 
             base.Dispose(disposing);

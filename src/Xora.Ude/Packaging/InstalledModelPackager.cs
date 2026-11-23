@@ -1,0 +1,281 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using Xora.Ude.Pac;
+
+namespace Xora.Ude.Packaging
+{
+    /// <summary>What is known about the compiled binaries of an installed package, read without changing anything.</summary>
+    public sealed class InstalledPackageInfo
+    {
+        public string Package { get; set; }
+
+        /// <summary>The packages folder (PackagesLocalDirectory) that holds the package and the packaging tools.</summary>
+        public string PackagesRoot { get; set; }
+
+        /// <summary>When the package's main assembly (<c>bin\Dynamics.AX.&lt;Package&gt;.dll</c>) was last built.</summary>
+        public DateTime? BuiltUtc { get; set; }
+
+        /// <summary>The newest metadata file of the package's models (the last saved change).</summary>
+        public DateTime? ChangedUtc { get; set; }
+
+        /// <summary>True when metadata was saved after the last build: the installed binaries are not the latest code.</summary>
+        public bool Stale => BuiltUtc.HasValue && ChangedUtc.HasValue && ChangedUtc.Value > BuiltUtc.Value.AddSeconds(5);
+
+        /// <summary>Why the package cannot be packaged here; null when it can.</summary>
+        public string Problem { get; set; }
+
+        public bool CanPackage => Problem == null;
+    }
+
+    /// <summary>
+    /// Packages the compiled binaries of a model installed on this machine (PackagesLocalDirectory) into a Power
+    /// Platform unified package, with Microsoft's own tools and in Microsoft's own order:
+    /// <list type="number">
+    /// <item>a runtime package per module and a deployable package: <c>CreatePackage.psm1</c> (<c>New-XppRuntimePackage</c>)
+    /// and <c>Microsoft.Dynamics.AXCreateDeployablePackageBase.dll</c> (<c>CreateMetadataPackage</c>, <c>MergePackage</c>
+    /// with <c>BaseMetadataDeployablePackage.zip</c>), exactly as <c>C:\DynamicsSDK\GeneratePackage.ps1</c> does;</item>
+    /// <item>the conversion of that (Lifecycle Services format) package to a unified package:
+    /// <c>ModelUtil.exe -convertToUnifiedPackage</c> (Microsoft's unified developer experience FAQ).</item>
+    /// </list>
+    /// The result is a Package Deployer package (<c>TemplatePackage.dll</c> + <c>PackageAssets</c>) for
+    /// <c>pac package deploy --package TemplatePackage.dll</c>. Nothing is compiled: it packages what was last built, so
+    /// <see cref="InstalledPackageInfo.Stale"/> warns when metadata changed after that build.
+    /// </summary>
+    public sealed class InstalledModelPackager
+    {
+        public const string TemplatePackage = "TemplatePackage.dll";
+
+        private readonly IProcessRunner runner;
+
+        public InstalledModelPackager(IProcessRunner runner)
+        {
+            this.runner = runner ?? throw new ArgumentNullException(nameof(runner));
+        }
+
+        /// <summary>The packaging tools Microsoft installs in <c>PackagesLocalDirectory\Bin</c>.</summary>
+        public static readonly string[] RequiredTools = { "CreatePackage.psm1", "Microsoft.Dynamics.AXCreateDeployablePackageBase.dll", "BaseMetadataDeployablePackage.zip", "ModelUtil.exe" };
+
+        /// <summary>Reads the package's build state. Cheap enough for a workspace scan (file times only).</summary>
+        public static InstalledPackageInfo Inspect(string packagesRoot, string package, IEnumerable<string> modelFolders = null)
+        {
+            var info = new InstalledPackageInfo { Package = package, PackagesRoot = packagesRoot };
+            if (string.IsNullOrEmpty(packagesRoot) || !UdeValidation.IsModelName(package) || !Directory.Exists(Path.Combine(packagesRoot, package)))
+            {
+                info.Problem = "The package " + package + " is not installed in a packages folder on this machine.";
+                return info;
+            }
+
+            var assembly = Path.Combine(packagesRoot, package, "bin", "Dynamics.AX." + package + ".dll");
+            if (File.Exists(assembly))
+            {
+                info.BuiltUtc = File.GetLastWriteTimeUtc(assembly);
+            }
+            else
+            {
+                info.Problem = "The package " + package + " has no compiled binaries (bin\\Dynamics.AX." + package + ".dll). Build the model in Visual Studio first.";
+            }
+
+            info.ChangedUtc = NewestMetadata(modelFolders ?? new[] { Path.Combine(packagesRoot, package) });
+
+            var missing = RequiredTools.Where(t => !File.Exists(Path.Combine(packagesRoot, "Bin", t))).ToList();
+            if (info.Problem == null && missing.Count > 0)
+            {
+                info.Problem = "Microsoft's packaging tools are not in " + Path.Combine(packagesRoot, "Bin") + " (missing " + string.Join(", ", missing) +
+                               "). Packaging an installed model needs a development VM with the Finance and Operations deployment tools.";
+            }
+
+            return info;
+        }
+
+        private static DateTime? NewestMetadata(IEnumerable<string> folders)
+        {
+            DateTime? newest = null;
+            foreach (var folder in folders.Where(Directory.Exists))
+            {
+                try
+                {
+                    foreach (var file in Directory.EnumerateFiles(folder, "*.xml", SearchOption.AllDirectories))
+                    {
+                        // Only element and descriptor files: build logs and binaries live next to them.
+                        if (file.IndexOf(@"\bin\", StringComparison.OrdinalIgnoreCase) >= 0 || file.IndexOf(@"\XppMetadata\", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            Path.GetFileName(file).StartsWith("Build", StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+
+                        var time = File.GetLastWriteTimeUtc(file);
+                        if (!newest.HasValue || time > newest.Value)
+                        {
+                            newest = time;
+                        }
+                    }
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                {
+                }
+            }
+
+            return newest;
+        }
+
+        /// <summary>
+        /// Builds the unified package for <paramref name="package"/> in <paramref name="outputFolder"/> (a folder Xora
+        /// owns) and returns the path of its <c>TemplatePackage.dll</c>. <paramref name="onLine"/> receives the tools' output.
+        /// Throws <see cref="PackagingException"/> with the tool's own error when a step fails.
+        /// </summary>
+        public async Task<string> BuildAsync(string packagesRoot, string package, string outputFolder, Action<string> onLine, Action<string> onStep, CancellationToken cancellationToken)
+        {
+            var info = Inspect(packagesRoot, package);
+            if (!info.CanPackage)
+            {
+                throw new PackagingException(info.Problem);
+            }
+
+            var bin = Path.Combine(packagesRoot, "Bin");
+            var work = Path.Combine(outputFolder, "work");
+            var runtime = Path.Combine(work, "runtime");
+            var unified = Path.Combine(outputFolder, "unified");
+            Directory.CreateDirectory(runtime);
+            var lcs = Path.Combine(work, "AXDeployableRuntime_" + package + ".zip");
+            var script = Path.Combine(work, "xora-package.ps1");
+            File.WriteAllText(script, Script, new UTF8Encoding(true));
+
+            onStep?.Invoke("Creating the runtime and deployable package (CreatePackage.psm1)");
+            var powershell = Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe");
+            var first = await runner.RunAsync(
+                new ProcessRequest
+                {
+                    FileName = powershell,
+                    Arguments = new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, "-PackagesRoot", packagesRoot, "-Package", package, "-RuntimeDir", runtime, "-Output", lcs },
+                    WorkingDirectory = work,
+                    Timeout = TimeSpan.FromMinutes(30),
+                },
+                onLine,
+                cancellationToken).ConfigureAwait(false);
+            if (first.TimedOut || first.ExitCode != 0 || !File.Exists(lcs))
+            {
+                throw new PackagingException("Creating the deployable package failed" + (first.TimedOut ? " (timed out)." : ": " + LastLine(first)));
+            }
+
+            onStep?.Invoke("Converting to a unified package (ModelUtil.exe -convertToUnifiedPackage)");
+            var second = await runner.RunAsync(
+                new ProcessRequest
+                {
+                    FileName = Path.Combine(bin, "ModelUtil.exe"),
+                    Arguments = new[] { "-convertToUnifiedPackage", "-file=" + lcs, "-outputpath=" + unified },
+                    WorkingDirectory = work,
+                    Timeout = TimeSpan.FromMinutes(30),
+                },
+                onLine,
+                cancellationToken).ConfigureAwait(false);
+            var template = Path.Combine(unified, TemplatePackage);
+            if (second.TimedOut || second.ExitCode != 0 || !File.Exists(template))
+            {
+                var text = string.Join("\n", second.Lines);
+                var hint = text.IndexOf("already exists", StringComparison.OrdinalIgnoreCase) >= 0
+                    ? " The package holds more than one version of a model (Microsoft FAQ); rebuild the model and try again."
+                    : string.Empty;
+                throw new PackagingException("Converting to a unified package failed" + (second.TimedOut ? " (timed out)." : ": " + LastLine(second)) + hint);
+            }
+
+            var problem = CheckUnifiedPackage(template);
+            if (problem != null)
+            {
+                throw new PackagingException(problem);
+            }
+
+            return template;
+        }
+
+        private static string LastLine(ProcessResult result) =>
+            result.Lines.LastOrDefault(l => !string.IsNullOrWhiteSpace(l))?.Trim() ?? "exit code " + result.ExitCode;
+
+        /// <summary>A unified (Package Deployer) package: <c>TemplatePackage.dll</c> next to <c>PackageAssets</c>. Public for tests.</summary>
+        public static string CheckUnifiedPackage(string templatePackagePath)
+        {
+            if (string.IsNullOrEmpty(templatePackagePath) || !File.Exists(templatePackagePath))
+            {
+                return "The unified package does not exist: " + templatePackagePath;
+            }
+
+            if (!string.Equals(Path.GetFileName(templatePackagePath), TemplatePackage, StringComparison.OrdinalIgnoreCase))
+            {
+                return "A unified package is deployed through its " + TemplatePackage + ".";
+            }
+
+            var assets = Path.Combine(Path.GetDirectoryName(templatePackagePath), "PackageAssets");
+            if (!Directory.Exists(assets) || !Directory.EnumerateFiles(assets, "*.zip").Any())
+            {
+                return "The unified package has no PackageAssets folder with solution files next to " + TemplatePackage + ".";
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// One SHA-256 over every file of the unified package folder (relative path and content, in a stable order), so the
+        /// same immutable package can be re-checked before each target. Public for tests.
+        /// </summary>
+        public static string HashFolder(string folder)
+        {
+            using (var sha = SHA256.Create())
+            {
+                var files = Directory.GetFiles(folder, "*", SearchOption.AllDirectories)
+                    .Select(f => new { Full = f, Relative = f.Substring(folder.Length).TrimStart('\\', '/').Replace('\\', '/') })
+                    .OrderBy(f => f.Relative, StringComparer.Ordinal);
+                var buffer = new byte[81920];
+                foreach (var file in files)
+                {
+                    var name = Encoding.UTF8.GetBytes(file.Relative.ToLowerInvariant() + "\0");
+                    sha.TransformBlock(name, 0, name.Length, null, 0);
+                    using (var stream = File.OpenRead(file.Full))
+                    {
+                        int read;
+                        while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+                        {
+                            sha.TransformBlock(buffer, 0, read, null, 0);
+                        }
+                    }
+                }
+
+                sha.TransformFinalBlock(new byte[0], 0, 0);
+                return BitConverter.ToString(sha.Hash).Replace("-", string.Empty).ToLowerInvariant();
+            }
+        }
+
+        /// <summary>
+        /// The packaging script: Microsoft's calls from <c>C:\DynamicsSDK\GeneratePackage.ps1</c> for one package,
+        /// with the kernel version from <c>AOSKernel.dll</c> as that script does. Windows PowerShell 5.1.
+        /// </summary>
+        public const string Script = @"param([string]$PackagesRoot, [string]$Package, [string]$RuntimeDir, [string]$Output)
+$ErrorActionPreference = 'Stop'
+$bin = Join-Path $PackagesRoot 'Bin'
+$kernel = Join-Path $bin 'AOSKernel.dll'
+$version = if (Test-Path $kernel) { (Get-Item $kernel).VersionInfo.FileVersion } else { '7.0.0.0' }
+Write-Output ""Xora: packaging $Package (platform $version) from $PackagesRoot""
+Import-Module (Join-Path $bin 'CreatePackage.psm1') -Function New-XppRuntimePackage
+$runtime = New-XppRuntimePackage -packageName $Package -packageDrop (Join-Path $PackagesRoot $Package) -outputDir $RuntimeDir -metadataDir $PackagesRoot -packageVersion $version -binDir $bin -enforceVersionCheck $true
+if (-not $runtime -or -not (Test-Path $runtime)) { throw ""The runtime package for $Package was not created."" }
+Add-Type -Path (Join-Path $bin 'Microsoft.Dynamics.AXCreateDeployablePackageBase.dll')
+$combined = Join-Path (Split-Path $Output) ""AXCombinedRuntime_$Package.zip""
+[Microsoft.Dynamics.AXCreateDeployablePackageBase.BuildDeployablePackages]::CreateMetadataPackage($RuntimeDir, $combined)
+$ok = [Microsoft.Dynamics.AXCreateDeployablePackageBase.BuildDeployablePackages]::MergePackage((Join-Path $bin 'BaseMetadataDeployablePackage.zip'), $combined, $Output, $true, [String]::Empty)
+if (-not $ok -or -not (Test-Path $Output)) { throw 'Merging with BaseMetadataDeployablePackage.zip failed.' }
+Write-Output ""Xora: deployable package $Output""
+";
+    }
+
+    public sealed class PackagingException : Exception
+    {
+        public PackagingException(string message)
+            : base(message)
+        {
+        }
+    }
+}

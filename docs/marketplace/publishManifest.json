@@ -1,0 +1,23 @@
+{
+  "$schema": "http://json.schemastore.org/vsix-publish",
+  "categories": [ "coding", "other" ],
+  "identity": {
+    "internalName": "Xora"
+  },
+  "overview": "overview.md",
+  "priceCategory": "free",
+  "publisher": "HardikPatel523",
+  "private": false,
+  "qna": true,
+  "repo": "https://github.com/HardikPatel523/Xora",
+  "assetFiles": [
+    { "pathOnDisk": "screenshots/01-impact.png", "targetPath": "screenshots/01-impact.png" },
+    { "pathOnDisk": "screenshots/02-flow.png", "targetPath": "screenshots/02-flow.png" },
+    { "pathOnDisk": "screenshots/03-relations.png", "targetPath": "screenshots/03-relations.png" },
+    { "pathOnDisk": "screenshots/04-performance-lens-loop-finding.png", "targetPath": "screenshots/04-performance-lens-loop-finding.png" },
+    { "pathOnDisk": "screenshots/05-performance-lens-form-finding.png", "targetPath": "screenshots/05-performance-lens-form-finding.png" },
+    { "pathOnDisk": "screenshots/06-trace-import.png", "targetPath": "screenshots/06-trace-import.png" },
+    { "pathOnDisk": "screenshots/07-model-dependencies.png", "targetPath": "screenshots/07-model-dependencies.png" },
+    { "pathOnDisk": "screenshots/08-model-dependencies-transitive.png", "targetPath": "screenshots/08-model-dependencies-transitive.png" }
+  ]
+}

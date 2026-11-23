@@ -53,6 +53,7 @@ Xora.PerformanceLens project                            (scan only the active pr
 Xora.PerformanceLens I4C                                (scan an installed model by name)
 Xora.ModelDependencies                                  (dependency graph of the active project's model)
 Xora.ModelDependencies ApplicationSuite                 (a model or package by name)
+Xora.UdeManager                                         (UDE Manager window; optional view: workspace | deploy | activity)
 Xora.Diagnostics page perf                              (DEBUG: logs the Performance Lens state to the Xora output)
 Xora.Diagnostics page perfopen - index-leading-key      (DEBUG: selects the first finding of a rule and opens its source)
 Xora.Diagnostics page mg                                (DEBUG: logs the model graph state)
@@ -72,10 +73,31 @@ Xora.Diagnostics navigate /Tables/CustTable/Methods/insert
 - The page's payloads are built by `PerformancePayload` and `ModelGraphPayload` (Xora.Visualization), so tests can produce the exact JSON the page reads.
 - The trace format is documented in the README (*Runtime trace import*); the sample is `docs/samples/xora-trace-sample.csv` and is bundled in the VSIX under `samples\`.
 
+## UDE Manager
+
+- Own tool window (`UdeManagerToolWindow`, GUID `6f0b8a52-3c41-4d7e-9a9e-2b8f1c7d5e13`) hosting `web/ude/index.html` in the shared `GraphHostView` with `customProtocol: true`. Its messages are validated by `UdeBridge` (Xora.Ude), not `BridgeProtocol`.
+- `Xora.UdeManager [workspace | deploy | activity]` opens it on a view (Command Window or DTE `ExecuteCommand`).
+- All engine code is in `Xora.Ude` and has no Visual Studio dependency. PAC CLI runs through `IProcessRunner`. The tests use `FakePac`, a scripted PAC CLI with auth profiles, `env who` and deploy outcomes per URL, plus `FakeTenants` and `FakeHttp`. Extend `PacOutput` only with message texts copied from PAC CLI's `loc/en-US/strings.json`, and add a test.
+- **Page checks without Visual Studio:** copy `web/ude` to a scratch folder, drop the CSP meta, load a mock `window.chrome.webview` before `ude.js` (answer `ready` with `state`, `history` and `workspace` messages shaped like `UdePayload`), and screenshot with headless Edge (`msedge --headless=new --window-size=… --screenshot=…`). Headless Chromium will not go below about 500 px wide.
+- Runtime files: `%LOCALAPPDATA%\Xora\ude\` (see docs/UDE-MANAGER.md). Delete the folder to reset UDE Manager. PAC CLI profiles named `xora-…` belong to it (`pac auth list`).
+- The guide, Microsoft capability findings and verification status: [UDE-MANAGER.md](UDE-MANAGER.md).
+
 ## Tests
 
+- `UdeTests.cs` and `PacInstallerTests.cs` (UDE Manager engine, PAC CLI install, installed-model packaging and Package Deployer deployment) need no PAC CLI, network or UDE; the packaging tools and nuget.org are scripted fakes.
 - `XppQueryScannerTests`, `PerformanceLensTests`, `TraceImportTests` and `ModelDependencyTests` build sanitized metadata on the fly with `MetadataFixture` (descriptors, tables, table extensions, views, forms, classes and `.rnrproj` files with the real XML shapes) in a temporary folder.
 - `MetadataIntegrationTests` (category Integration) scan the largest custom model installed on the machine and build its dependency graph; they need no database and are Inconclusive when no metadata folder exists. They write a summary to `%TEMP%\xora-perf-scan.txt` and the page payloads to `%TEMP%\xora-*.json`.
+
+## Marketplace publishing
+
+- The listing lives in `docs/marketplace`:
+  - `overview.md` is the long description, with the screenshots embedded.
+  - `screenshots/` holds the images, using sample data only.
+  - `publishManifest.json` sets the categories, price, Q&A and repository, and lists every screenshot under `assetFiles`.
+  - The short description and tags come from `source.extension.vsixmanifest`, limited to 200 characters and 10 tags (the listing cuts the description at 200). `build.ps1` checks both before building.
+- A Release build stages `%USERPROFILE%\Downloads\Xora-Marketplace` from these files plus the VSIX. It fails if a listed screenshot is missing.
+- Publish by running `Downloads\Xora-Marketplace\publish-marketplace.ps1`. It uses VsixPublisher with a Marketplace (Manage) personal access token, read from the prompt or `VSMARKETPLACE_PAT`, and uploads the whole listing.
+- When a feature changes, update `overview.md` and the screenshots in the same change.
 
 ## Encoding
 

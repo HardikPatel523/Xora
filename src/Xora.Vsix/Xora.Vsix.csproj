@@ -56,6 +56,8 @@
     <Compile Include="MethodMapController.Performance.cs" />
     <Compile Include="MethodMapController.Models.cs" />
     <Compile Include="CommandHandlers.cs" />
+    <Compile Include="UdeManagerToolWindow.cs" />
+    <Compile Include="UdeManagerController.cs" />
   </ItemGroup>
   <ItemGroup>
     <None Include="source.extension.vsixmanifest">
@@ -94,6 +96,7 @@
     <Reference Include="PresentationFramework" />
     <Reference Include="WindowsBase" />
     <Reference Include="System.Xaml" />
+    <Reference Include="System.Web.Extensions" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.VisualStudio.SDK" Version="17.0.32112.339" ExcludeAssets="runtime" NoWarn="NU1604" />
@@ -121,6 +124,9 @@
     </ProjectReference>
     <ProjectReference Include="..\Xora.Visualization\Xora.Visualization.csproj">
       <Name>Xora.Visualization</Name>
+    </ProjectReference>
+    <ProjectReference Include="..\Xora.Ude\Xora.Ude.csproj">
+      <Name>Xora.Ude</Name>
     </ProjectReference>
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />

@@ -31,6 +31,9 @@
       <Group guid="guidXoraCmdSet" id="XoraMenuGroup" priority="0x0100">
         <Parent guid="guidXoraCmdSet" id="XoraMenu" />
       </Group>
+      <Group guid="guidXoraCmdSet" id="XoraMenuUdeGroup" priority="0x0180">
+        <Parent guid="guidXoraCmdSet" id="XoraMenu" />
+      </Group>
       <Group guid="guidXoraCmdSet" id="XoraMenuToolsGroup" priority="0x0200">
         <Parent guid="guidXoraCmdSet" id="XoraMenu" />
       </Group>
@@ -137,6 +140,18 @@
           <LocCanonicalName>.Xora.FindMethod</LocCanonicalName>
         </Strings>
       </Button>
+      <!-- UDE Manager: environments, sign-ins and deployments to Unified Developer Environments (its own tool window). -->
+      <Button guid="guidXoraCmdSet" id="cmdUdeManager" priority="0x0100" type="Button">
+        <Parent guid="guidXoraCmdSet" id="XoraMenuUdeGroup" />
+        <Icon guid="ImageCatalogGuid" id="CloudServer" />
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <CommandFlag>AllowParams</CommandFlag>
+        <Strings>
+          <ButtonText>UDE Manager</ButtonText>
+          <CanonicalName>.Xora.UdeManager</CanonicalName>
+          <LocCanonicalName>.Xora.UdeManager</LocCanonicalName>
+        </Strings>
+      </Button>
       <Button guid="guidXoraCmdSet" id="cmdDiagnostics" priority="0x0100" type="Button">
         <Parent guid="guidXoraCmdSet" id="XoraMenuToolsGroup" />
         <Icon guid="ImageCatalogGuid" id="StatusInformation" />
@@ -172,6 +187,8 @@
       <IDSymbol name="XoraMenuToolsGroup" value="0x1102" />
       <IDSymbol name="XoraContextGroup" value="0x1103" />
       <IDSymbol name="XoraContextMenuGroup" value="0x1104" />
+      <IDSymbol name="XoraMenuUdeGroup" value="0x1105" />
+      <IDSymbol name="cmdUdeManager" value="0x0109" />
       <IDSymbol name="cmdShow" value="0x0100" />
       <IDSymbol name="cmdFindMethod" value="0x0101" />
       <IDSymbol name="cmdDiagnostics" value="0x0102" />

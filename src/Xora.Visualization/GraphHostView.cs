@@ -24,10 +24,22 @@ namespace Xora.Visualization
         private WebView2 webView = new WebView2();
         private readonly TextBlock fallback = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(24), Visibility = Visibility.Collapsed };
         private readonly Queue<string> pending = new Queue<string>();
+        private readonly string startPage;
+        private readonly bool customProtocol;
         private bool pageReady;
 
         public GraphHostView()
+            : this("index.html", false)
         {
+        }
+
+        /// <param name="startPage">Page under the web root to load (e.g. <c>ude/index.html</c>).</param>
+        /// <param name="customProtocol">True: messages are not validated by <see cref="BridgeProtocol"/> but raised as
+        /// <see cref="RawMessageReceived"/> (origin- and size-checked) for the owner's own validator.</param>
+        public GraphHostView(string startPage, bool customProtocol)
+        {
+            this.startPage = string.IsNullOrEmpty(startPage) ? "index.html" : startPage;
+            this.customProtocol = customProtocol;
             grid.Children.Add(webView);
             grid.Children.Add(fallback);
             Content = grid;
@@ -35,6 +47,9 @@ namespace Xora.Visualization
 
         /// <summary>Raised on the UI thread for each validated message from the page.</summary>
         public event EventHandler<BridgeMessage> MessageReceived;
+
+        /// <summary>Custom protocol only: raised on the UI thread with the JSON of each message from the page's origin.</summary>
+        public event EventHandler<string> RawMessageReceived;
 
         /// <summary>Raised for rejected messages and WebView2 failures (for logging).</summary>
         public event EventHandler<string> Diagnostic;
@@ -118,7 +133,7 @@ namespace Xora.Visualization
 
             webView.DefaultBackgroundColor = System.Drawing.Color.Transparent;
             IsReady = true;
-            core.Navigate(Origin + "index.html");
+            core.Navigate(Origin + startPage);
         }
 
         private async Task CreateCoreAsync(string userDataFolder)
@@ -173,6 +188,23 @@ namespace Xora.Visualization
                 return;
             }
 
+            if (customProtocol)
+            {
+                if (json == null || json.Length > 64 * 1024)
+                {
+                    Diagnostic?.Invoke(this, "Rejected oversized page message");
+                    return;
+                }
+
+                if (json.Contains("\"type\":\"ready\""))
+                {
+                    MarkReady();
+                }
+
+                RawMessageReceived?.Invoke(this, json);
+                return;
+            }
+
             if (!BridgeProtocol.TryParse(json, out var message, out var error))
             {
                 Diagnostic?.Invoke(this, "Rejected page message (" + error + ")");
@@ -181,14 +213,31 @@ namespace Xora.Visualization
 
             if (message.Type == "ready")
             {
-                pageReady = true;
-                while (pending.Count > 0)
-                {
-                    webView.CoreWebView2.PostWebMessageAsJson(pending.Dequeue());
-                }
+                MarkReady();
             }
 
             MessageReceived?.Invoke(this, message);
+        }
+
+        private void MarkReady()
+        {
+            pageReady = true;
+            while (pending.Count > 0)
+            {
+                webView.CoreWebView2.PostWebMessageAsJson(pending.Dequeue());
+            }
+        }
+
+        /// <summary>Posts already-serialized JSON (custom protocol owners serialize on their own thread).</summary>
+        public void PostJson(string json)
+        {
+            if (!pageReady)
+            {
+                pending.Enqueue(json);
+                return;
+            }
+
+            webView.CoreWebView2?.PostWebMessageAsJson(json);
         }
 
         private void ShowFallback(string text)
