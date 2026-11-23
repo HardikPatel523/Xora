@@ -83,7 +83,7 @@ namespace Xora.Ude.Bridge
             ["source"] = SourceName(p.Source),
             ["packagePath"] = p.PackagePath,
             ["incrementalCompile"] = p.IncrementalCompile,
-            ["buildFirst"] = p.BuildFirst,
+
             ["updated"] = Iso(p.UpdatedUtc),
         };
 
@@ -120,6 +120,7 @@ namespace Xora.Ude.Bridge
                 ["installed"] = m.Installed == null ? null : new Dictionary<string, object>
                 {
                     ["canPackage"] = m.Installed.CanPackage,
+                    ["canBuild"] = m.Installed.CanBuild,
                     ["problem"] = m.Installed.Problem,
                     ["built"] = Iso(m.Installed.BuiltUtc),
                     ["changed"] = Iso(m.Installed.ChangedUtc),

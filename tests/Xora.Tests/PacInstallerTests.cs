@@ -200,10 +200,11 @@ namespace Xora.Tests
                 Assert.IsFalse(info.Stale);
 
                 File.SetLastWriteTimeUtc(Path.Combine(packages, "Contoso", "Contoso", "AxClass", "ContosoClass.xml"), DateTime.UtcNow);
-                Assert.IsTrue(InstalledModelPackager.Inspect(packages, "Contoso").Stale, "saved after the last build");
+                Assert.IsTrue(InstalledModelPackager.Inspect(packages, "Contoso", canBuild: false).Stale, "saved after the last build");
 
                 var unbuilt = Packages(Path.Combine(f.Root, "b"), "Fabrikam", built: false);
-                StringAssert.Contains(InstalledModelPackager.Inspect(unbuilt, "Fabrikam").Problem, "no compiled binaries");
+                StringAssert.Contains(InstalledModelPackager.Inspect(unbuilt, "Fabrikam", canBuild: false).Problem, "no compiled binaries");
+                Assert.IsTrue(InstalledModelPackager.Inspect(unbuilt, "Fabrikam", canBuild: true).CanPackage, "Xora builds it first");
 
                 var noTools = Packages(Path.Combine(f.Root, "c"), "Contoso", tools: false);
                 StringAssert.Contains(InstalledModelPackager.Inspect(noTools, "Contoso").Problem, "packaging tools");

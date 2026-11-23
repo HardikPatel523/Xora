@@ -2,7 +2,7 @@
 
 *Visual Intelligence for X++ Developers.* A Visual Studio extension for Dynamics 365 Finance & Operations / SCM developers.
 
-**Status: 0.11.4-preview prototype.** Entry points: **Xora › Show in Xora** (X++ editor right-click or Extensions menu), **Xora › Show History**, **Extensions › Xora › Performance Lens**, **Extensions › Xora › Find Unused Code**, **Extensions › Xora › Model Dependencies** and **Extensions › Xora › UDE Manager** (its own window; see [UDE Manager](#ude-manager)), and six tabs in the Xora window (Impact, Flow, Relations, History, Performance, Models):
+**Status: 0.11.5-preview prototype.** Entry points: **Xora › Show in Xora** (X++ editor right-click or Extensions menu), **Xora › Show History**, **Extensions › Xora › Performance Lens**, **Extensions › Xora › Find Unused Code**, **Extensions › Xora › Model Dependencies** **Extensions › Xora › UDE Manager** (its own window; see [UDE Manager](#ude-manager)) and **Extensions › Xora › Model Management** (its own window; see [Model Management](#model-management)), and six tabs in the Xora window (Impact, Flow, Relations, History, Performance, Models):
 - **Impact:** everything a change can affect, followed upward level by level to the entry points a tester can run.
   - **What you can analyse:** a method, a whole element (class, table, form, data entity, view, query, map, EDT, enum, extension, menu item, …), or any named part of it: a field, field group, index, relation, data source, control, mapping or enum value. Pick it in the left column.
   - **What is followed:** callers of methods; code and metadata that use fields, field groups, controls and data sources; fields typed by an EDT or enum; EDTs that extend it; views and queries over it; derived classes.
@@ -121,6 +121,27 @@ Select a model or package and see what it depends on, what depends on it, and wh
 - **Bounded:** at most 120 items around the selection; the view says how many more are reachable.
 - **Metadata requirements:** on a cloud-hosted/OneBox VM, PackagesLocalDirectory (from web.config or the default paths). In UDE, the custom metadata folder (`ModelStoreFolder`) and the reference (Microsoft) metadata folders from the XPPConfig file; if only one is found, Microsoft packages can show as *not installed*. UDE detection is implemented but not yet validated.
 - Read-only: the graph never builds, synchronizes the database or deploys.
+
+## Model Management
+
+**Extensions › Xora › Model Management** opens a separate window for the custom models in this development VM's metadata store, using Microsoft's `ModelUtil.exe`:
+
+- **Export** a model to an `.axmodel` file.
+- **Import** a model. Xora shows the file's model, package, publisher and version first.
+- **Replace** a model: importing one that is already installed backs it up, deletes it and imports the new one, after you type the model name.
+- **Delete** a model, after a backup and the typed model name.
+
+Backups go to `%LOCALAPPDATA%\Xora\ude\model-backups`.
+
+**Delete confirmation.** ModelUtil asks *Are you sure (Y/N)* in its own console window, and you type **Y** there. It has no supported way to skip this.
+
+**How results are checked.** Xora checks every outcome against the store, not ModelUtil's exit code. ModelUtil reports success even when it refuses to import over an existing model.
+
+**Files in use.** If the package's binaries are in use by the local AOS or batch service, Xora refuses and changes nothing. Stop those services first.
+
+**Visual Studio can stay open.** Its *Refresh models* has no public API, so Xora lists it as a next step after a change.
+
+This window changes the metadata store. Xora's analysis windows stay read-only.
 
 ## UDE Manager
 

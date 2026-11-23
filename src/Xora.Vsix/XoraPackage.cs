@@ -28,10 +28,12 @@ namespace Xora.Vsix
         public const int ModelDependencies = 0x0107;
         public const int FindUnusedCode = 0x0108;
         public const int UdeManager = 0x0109;
+        public const int ModelManagement = 0x010A;
 
         public const string UdeToolWindowString = "6f0b8a52-3c41-4d7e-9a9e-2b8f1c7d5e13";
+        public const string ModelToolWindowString = "3d2c9e61-8a4b-4f0e-b7d1-5c6a9e2f4b87";
 
-        public const string Version = "0.11.4-preview";
+        public const string Version = "0.11.5-preview";
     }
 
     [PackageRegistration(UseManagedResourcesOnly = true, AllowsBackgroundLoading = true)]
@@ -39,6 +41,7 @@ namespace Xora.Vsix
     [ProvideMenuResource("Menus.ctmenu", 1)]
     [ProvideToolWindow(typeof(MethodMapToolWindow), Style = VsDockStyle.MDI, MultiInstances = false)]
     [ProvideToolWindow(typeof(UdeManagerToolWindow), Style = VsDockStyle.MDI, MultiInstances = false)]
+    [ProvideToolWindow(typeof(ModelManagementToolWindow), Style = VsDockStyle.MDI, MultiInstances = false)]
     [ProvideOptionPage(typeof(XoraOptions), "Xora", "General", 0, 0, true)]
     [ProvideUIContextRule(XoraIds.XppEditorUIContextString,
         name: "Xora: X++ editor active",
@@ -52,6 +55,8 @@ namespace Xora.Vsix
 
         internal UdeManagerController Ude { get; private set; }
 
+        internal ModelManagementController Models { get; private set; }
+
         internal XoraOptions Options => (XoraOptions)GetDialogPage(typeof(XoraOptions));
 
         protected override async Task InitializeAsync(CancellationToken cancellationToken, IProgress<ServiceProgressData> progress)
@@ -62,6 +67,7 @@ namespace Xora.Vsix
 
             Controller = new MethodMapController(this);
             Ude = new UdeManagerController(this);
+            Models = new ModelManagementController(this);
             if (await GetServiceAsync(typeof(IMenuCommandService)) is OleMenuCommandService commands)
             {
                 CommandHandlers.Register(this, commands);
@@ -74,6 +80,7 @@ namespace Xora.Vsix
             {
                 Controller?.Dispose();
                 Ude?.Dispose();
+                Models?.Dispose();
             }
 
             base.Dispose(disposing);

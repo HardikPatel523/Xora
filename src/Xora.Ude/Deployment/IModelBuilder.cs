@@ -17,11 +17,12 @@ namespace Xora.Ude.Deployment
     }
 
     /// <summary>
-    /// Builds a model's projects before its installed build is packaged. Implemented by the Visual Studio side with the
-    /// public DTE build API (the same build as Build in Solution Explorer); the engine only orchestrates it.
+    /// Builds an installed model before it is packaged. The Visual Studio side uses Microsoft's model build
+    /// (<see cref="Packaging.MetadataModelBuilder"/>, no project needed) and falls back to building the model's projects
+    /// through DTE; the engine only orchestrates it.
     /// </summary>
     public interface IModelBuilder
     {
-        Task<ModelBuildResult> BuildAsync(string model, IReadOnlyList<string> projectFiles, Action<string> log, CancellationToken cancellationToken);
+        Task<ModelBuildResult> BuildAsync(DeploymentRequest request, Action<string> log, CancellationToken cancellationToken);
     }
 }

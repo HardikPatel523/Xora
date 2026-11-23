@@ -185,13 +185,13 @@ namespace Xora.Tests
 
             public List<string> Built { get; } = new List<string>();
 
-            public Task<ModelBuildResult> BuildAsync(string model, IReadOnlyList<string> projectFiles, Action<string> log, CancellationToken cancellationToken)
+            public Task<ModelBuildResult> BuildAsync(DeploymentRequest request, Action<string> log, CancellationToken cancellationToken)
             {
-                Built.AddRange(projectFiles);
-                log("building " + model);
+                Built.Add(request.Package);
+                log("building " + request.Package);
                 return Task.FromResult(Succeed
-                    ? new ModelBuildResult { Succeeded = true, Summary = projectFiles.Count + " projects built" }
-                    : new ModelBuildResult { Problem = "The build of Contoso.Core failed." });
+                    ? new ModelBuildResult { Succeeded = true, Summary = request.Package + " built" }
+                    : new ModelBuildResult { Problem = "The build of Contoso failed." });
             }
         }
 
@@ -220,7 +220,7 @@ namespace Xora.Tests
             orchestrator.Start(new DeploymentRequest
             {
                 Model = "Contoso", Package = "Contoso", PackagesRoot = Packages(f.Root), Source = PackageSource.InstalledModel,
-                Mode = DeploymentMode.Full, TargetIds = { a.Id }, BuildFirst = true, ProjectFiles = { @"C:\src\Contoso.Core\Contoso.Core.rnrproj" },
+                Mode = DeploymentMode.Full, TargetIds = { a.Id }, ProjectFiles = { @"C:\src\Contoso.Core\Contoso.Core.rnrproj" },
             });
             var until = DateTime.UtcNow.AddSeconds(20);
             while (orchestrator.IsRunning && DateTime.UtcNow < until)
@@ -262,20 +262,106 @@ namespace Xora.Tests
                 Assert.AreEqual(0, tools.Calls);
                 Assert.IsFalse(pac.Calls.Any(c => c.StartsWith("package deploy", StringComparison.Ordinal)));
                 Assert.AreEqual(DeploymentState.Skipped, record.Targets[0].State);
-                StringAssert.Contains(record.Error, "build of Contoso.Core failed");
+                StringAssert.Contains(record.Error, "build of Contoso failed");
             }
         }
 
         [TestMethod]
-        public void BuildsFirst_OnlyForInstalledModelsWithProjects()
+        public void InstalledModels_AlwaysBuild_WhenABuildIsAvailable()
         {
-            var request = new DeploymentRequest { Source = PackageSource.InstalledModel, BuildFirst = true, Mode = DeploymentMode.Full };
-            Assert.IsFalse(DeploymentOrchestrator.BuildsFirst(request), "no project in the open solution");
+            var request = new DeploymentRequest { Source = PackageSource.InstalledModel, Mode = DeploymentMode.Full };
+            Assert.IsTrue(DeploymentOrchestrator.BuildsFirst(request, modelBuildAvailable: true), "Microsoft's model build needs no project");
+            Assert.IsFalse(DeploymentOrchestrator.BuildsFirst(request, modelBuildAvailable: false), "nothing to build with");
             request.ProjectFiles.Add("a.rnrproj");
-            Assert.IsTrue(DeploymentOrchestrator.BuildsFirst(request));
-            request.BuildFirst = false;
-            Assert.IsFalse(DeploymentOrchestrator.BuildsFirst(request));
-            Assert.IsFalse(DeploymentOrchestrator.BuildsFirst(new DeploymentRequest { Source = PackageSource.ExistingPackage, BuildFirst = true, ProjectFiles = { "a.rnrproj" } }));
+            Assert.IsTrue(DeploymentOrchestrator.BuildsFirst(request, modelBuildAvailable: false), "Visual Studio project fallback");
+            Assert.IsFalse(DeploymentOrchestrator.BuildsFirst(new DeploymentRequest { Source = PackageSource.ExistingPackage, ProjectFiles = { "a.rnrproj" } }, true));
+            Assert.IsFalse(DeploymentOrchestrator.BuildsFirst(new DeploymentRequest { Source = PackageSource.InstalledModel, Mode = DeploymentMode.SyncOnly }, true));
+        }
+
+        [TestMethod]
+        public void NeverBuiltModel_CanBeDeployed_WhenItCanBeBuilt()
+        {
+            using (var f = new UdeFixture())
+            {
+                var packages = Path.Combine(f.Root, "PackagesLocalDirectory");
+                Directory.CreateDirectory(Path.Combine(packages, "Fresh", "Descriptor"));
+                File.WriteAllText(Path.Combine(packages, "Fresh", "Descriptor", "Fresh.xml"), "<AxModelInfo/>");
+                Directory.CreateDirectory(Path.Combine(packages, "Bin"));
+                foreach (var tool in InstalledModelPackager.RequiredTools)
+                {
+                    File.WriteAllText(Path.Combine(packages, "Bin", tool), "tool");
+                }
+
+                Assert.IsTrue(InstalledModelPackager.Inspect(packages, "Fresh", canBuild: true).CanPackage, "imported, never built, but buildable");
+                StringAssert.Contains(InstalledModelPackager.Inspect(packages, "Fresh", canBuild: false).Problem, "no compiled binaries");
+            }
+        }
+
+        [TestMethod]
+        public void ModelBuild_UsesMicrosoftsBuildProject_WithTheMachinesFolders()
+        {
+            var proj = MetadataModelBuilder.OrchestratingProject(@"C:\DynamicsSDK\Metadata\BuildMetadata.proj", "Contoso", new[] { "ContosoCore", "ContosoExt" }, @"C:\AOSService\PackagesLocalDirectory", @"C:\w\output", @"C:\w\logs");
+            StringAssert.Contains(proj, @"<ProjectToBuildMetadata Include=""C:\DynamicsSDK\Metadata\BuildMetadata.proj"" />");
+            StringAssert.Contains(proj, "<ModuleToBuild1>Contoso</ModuleToBuild1>");
+            StringAssert.Contains(proj, "<ModelsToBuild1>ContosoCore;ContosoExt</ModelsToBuild1>");
+            StringAssert.Contains(proj, @"FrameworkDirectory=C:\AOSService\PackagesLocalDirectory\Bin;MetadataDirectory=C:\AOSService\PackagesLocalDirectory;OutputPath=C:\w\output;LogPath=C:\w\logs");
+        }
+
+        [TestMethod]
+        public async Task ModelBuild_SucceedsOnlyWhenTheAssemblyIsWritten()
+        {
+            using (var f = new UdeFixture())
+            {
+                var packages = Path.Combine(f.Root, "PackagesLocalDirectory");
+                Directory.CreateDirectory(Path.Combine(packages, "Contoso", "Descriptor"));
+                File.WriteAllText(Path.Combine(packages, "Contoso", "Descriptor", "ContosoCore.xml"), "<AxModelInfo/>");
+                var buildProject = Path.Combine(f.Root, "BuildMetadata.proj");
+                File.WriteAllText(buildProject, "<Project/>");
+                var msbuild = Path.Combine(f.Root, "MSBuild.exe");
+                File.WriteAllText(msbuild, "x");
+
+                var writes = new FakeMsBuild { WriteAssembly = true };
+                var ok = await new MetadataModelBuilder(writes, msbuild, buildProject).BuildAsync(packages, "Contoso", Path.Combine(f.Root, "w1"), null, CancellationToken.None);
+                Assert.IsTrue(ok.Succeeded, ok.Problem);
+                StringAssert.Contains(File.ReadAllText(writes.Project), "<ModelsToBuild1>ContosoCore</ModelsToBuild1>");
+
+                File.SetLastWriteTimeUtc(Path.Combine(packages, "Contoso", "bin", "Dynamics.AX.Contoso.dll"), DateTime.UtcNow.AddHours(-1));
+                var silent = new FakeMsBuild();
+                var notWritten = await new MetadataModelBuilder(silent, msbuild, buildProject).BuildAsync(packages, "Contoso", Path.Combine(f.Root, "w2"), null, CancellationToken.None);
+                Assert.IsFalse(notWritten.Succeeded, "exit 0 without a fresh assembly is not a build");
+
+                var failing = new FakeMsBuild { Exit = 1, Lines = { "Xppc: error: Table ContosoTable: field X not found." } };
+                var failed = await new MetadataModelBuilder(failing, msbuild, buildProject).BuildAsync(packages, "Contoso", Path.Combine(f.Root, "w3"), null, CancellationToken.None);
+                Assert.IsFalse(failed.Succeeded);
+                StringAssert.Contains(failed.Problem, "field X not found");
+            }
+        }
+
+        private sealed class FakeMsBuild : IProcessRunner
+        {
+            public bool WriteAssembly { get; set; }
+
+            public int Exit { get; set; }
+
+            public List<string> Lines { get; } = new List<string>();
+
+            public string Project { get; private set; }
+
+            public Task<ProcessResult> RunAsync(ProcessRequest request, Action<string> onLine, CancellationToken cancellationToken)
+            {
+                Project = request.Arguments[0];
+                var text = File.ReadAllText(Project);
+                var root = System.Text.RegularExpressions.Regex.Match(text, "MetadataDirectory=([^;]+);").Groups[1].Value;
+                if (WriteAssembly)
+                {
+                    Directory.CreateDirectory(Path.Combine(root, "Contoso", "bin"));
+                    File.WriteAllText(Path.Combine(root, "Contoso", "bin", "Dynamics.AX.Contoso.dll"), "dll");
+                }
+
+                var result = new ProcessResult { ExitCode = Exit };
+                result.Lines.AddRange(Lines);
+                return Task.FromResult(result);
+            }
         }
 
         /// <summary>Scripted packaging tools that count their runs.</summary>

@@ -18,8 +18,11 @@ namespace Xora.Ude.Packaging
         /// <summary>The packages folder (PackagesLocalDirectory) that holds the package and the packaging tools.</summary>
         public string PackagesRoot { get; set; }
 
-        /// <summary>When the package's main assembly (<c>bin\Dynamics.AX.&lt;Package&gt;.dll</c>) was last built.</summary>
+        /// <summary>When the package's main assembly (<c>bin\Dynamics.AX.&lt;Package&gt;.dll</c>) was last built; null when never built.</summary>
         public DateTime? BuiltUtc { get; set; }
+
+        /// <summary>Microsoft's model build (DynamicsSDK BuildMetadata.proj) is on this machine, so Xora builds before packaging.</summary>
+        public bool CanBuild { get; set; }
 
         /// <summary>The newest metadata file of the package's models (the last saved change).</summary>
         public DateTime? ChangedUtc { get; set; }
@@ -62,9 +65,9 @@ namespace Xora.Ude.Packaging
         public static readonly string[] RequiredTools = { "CreatePackage.psm1", "Microsoft.Dynamics.AXCreateDeployablePackageBase.dll", "BaseMetadataDeployablePackage.zip", "ModelUtil.exe" };
 
         /// <summary>Reads the package's build state. Cheap enough for a workspace scan (file times only).</summary>
-        public static InstalledPackageInfo Inspect(string packagesRoot, string package, IEnumerable<string> modelFolders = null)
+        public static InstalledPackageInfo Inspect(string packagesRoot, string package, IEnumerable<string> modelFolders = null, bool? canBuild = null)
         {
-            var info = new InstalledPackageInfo { Package = package, PackagesRoot = packagesRoot };
+            var info = new InstalledPackageInfo { Package = package, PackagesRoot = packagesRoot, CanBuild = canBuild ?? MetadataModelBuilder.LocateBuildProject() != null };
             if (string.IsNullOrEmpty(packagesRoot) || !UdeValidation.IsModelName(package) || !Directory.Exists(Path.Combine(packagesRoot, package)))
             {
                 info.Problem = "The package " + package + " is not installed in a packages folder on this machine.";
@@ -76,9 +79,9 @@ namespace Xora.Ude.Packaging
             {
                 info.BuiltUtc = File.GetLastWriteTimeUtc(assembly);
             }
-            else
+            else if (!info.CanBuild)
             {
-                info.Problem = "The package " + package + " has no compiled binaries (bin\\Dynamics.AX." + package + ".dll). Build the model in Visual Studio first.";
+                info.Problem = "The package " + package + " has no compiled binaries (bin\\Dynamics.AX." + package + ".dll), and Microsoft's model build (DynamicsSDK) is not on this machine to build it.";
             }
 
             info.ChangedUtc = NewestMetadata(modelFolders ?? new[] { Path.Combine(packagesRoot, package) });
@@ -131,7 +134,7 @@ namespace Xora.Ude.Packaging
         /// </summary>
         public async Task<string> BuildAsync(string packagesRoot, string package, string outputFolder, Action<string> onLine, Action<string> onStep, CancellationToken cancellationToken)
         {
-            var info = Inspect(packagesRoot, package);
+            var info = Inspect(packagesRoot, package, canBuild: false);
             if (!info.CanPackage)
             {
                 throw new PackagingException(info.Problem);

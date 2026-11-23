@@ -152,6 +152,17 @@
           <LocCanonicalName>.Xora.UdeManager</LocCanonicalName>
         </Strings>
       </Button>
+      <!-- Model Management: export, import, replace and delete of this machine's models with ModelUtil (its own tool window). -->
+      <Button guid="guidXoraCmdSet" id="cmdModelManagement" priority="0x0110" type="Button">
+        <Parent guid="guidXoraCmdSet" id="XoraMenuUdeGroup" />
+        <Icon guid="ImageCatalogGuid" id="Library" />
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <Strings>
+          <ButtonText>Model Management</ButtonText>
+          <CanonicalName>.Xora.ModelManagement</CanonicalName>
+          <LocCanonicalName>.Xora.ModelManagement</LocCanonicalName>
+        </Strings>
+      </Button>
       <Button guid="guidXoraCmdSet" id="cmdDiagnostics" priority="0x0100" type="Button">
         <Parent guid="guidXoraCmdSet" id="XoraMenuToolsGroup" />
         <Icon guid="ImageCatalogGuid" id="StatusInformation" />
@@ -189,6 +200,7 @@
       <IDSymbol name="XoraContextMenuGroup" value="0x1104" />
       <IDSymbol name="XoraMenuUdeGroup" value="0x1105" />
       <IDSymbol name="cmdUdeManager" value="0x0109" />
+      <IDSymbol name="cmdModelManagement" value="0x010A" />
       <IDSymbol name="cmdShow" value="0x0100" />
       <IDSymbol name="cmdFindMethod" value="0x0101" />
       <IDSymbol name="cmdDiagnostics" value="0x0102" />

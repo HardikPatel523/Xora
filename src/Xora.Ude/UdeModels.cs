@@ -272,10 +272,7 @@ namespace Xora.Ude
         /// <summary>Packages folder (PackagesLocalDirectory) that holds it (installed model only).</summary>
         public string PackagesRoot { get; set; }
 
-        /// <summary>Build the model's projects in Visual Studio before packaging its installed build (installed model only).</summary>
-        public bool BuildFirst { get; set; }
-
-        /// <summary>The model's D365 projects in the open solution (built when <see cref="BuildFirst"/>).</summary>
+        /// <summary>The model's D365 projects in the open solution (build fallback when Microsoft's model build is missing).</summary>
         public List<string> ProjectFiles { get; set; } = new List<string>();
 
         public DeploymentMode Mode { get; set; }
@@ -313,8 +310,6 @@ namespace Xora.Ude
         public string PackagePath { get; set; }
 
         public bool IncrementalCompile { get; set; } = true;
-
-        public bool BuildFirst { get; set; } = true;
 
         public DateTime UpdatedUtc { get; set; }
     }

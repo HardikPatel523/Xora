@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Xora Model Management</title>
+  <link rel="stylesheet" href="../ude/ude.css">
+</head>
+<body>
+  <div class="app">
+    <header class="top">
+      <div class="brand">
+        <div class="mark" aria-hidden="true"></div>
+        <div class="brand-text">
+          <div class="wordmark">XORA<span class="slash">/</span><span class="ude">MODEL MANAGEMENT</span></div>
+          <div class="tagline">Models in this machine's metadata store.</div>
+        </div>
+      </div>
+    </header>
+    <main>
+      <section class="view active" id="view-models"></section>
+    </main>
+  </div>
+  <div id="overlay"></div>
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+  <svg class="i sm"><use href="#i-search"/></svg><span>Search or run a command</span><kbd>Ctrl K</kbd>
+        </button>
+        <button class="icon-btn" id="refresh-btn" data-action="refresh" title="Refresh (check sign-ins, rescan models)"><svg class="i"><use href="#i-refresh"/></svg></button>
+        <button class="btn soft" data-action="add-env" title="Connect an environment"><svg class="i sm"><use href="#i-plus"/></svg><span class="label-text">Add environment</span></button>
+        <button class="icon-btn" data-action="settings" title="Settings"><svg class="i"><use href="#i-settings"/></svg></button>
+      </div>
+    </header>
+
+    <div class="navbar">
+      <div class="tabs" role="tablist">
+        <button class="tab" role="tab" data-view="workspace" aria-selected="true" title="Workspace"><svg class="i sm"><use href="#i-grid"/></svg><span class="label-text">Workspace</span><span class="count" id="count-envs">0</span></button>
+        <button class="tab" role="tab" data-view="deploy" aria-selected="false" title="Deploy"><svg class="i sm"><use href="#i-rocket"/></svg><span class="label-text">Deploy</span><span class="live hidden" id="live-dot"></span></button>
+        <button class="tab" role="tab" data-view="activity" aria-selected="false" title="Activity"><svg class="i sm"><use href="#i-activity"/></svg><span class="label-text">Activity</span></button>
+        <button class="tab" role="tab" data-view="models" aria-selected="false" title="Models on this machine"><svg class="i sm"><use href="#i-package"/></svg><span class="label-text">Models</span></button>
+      </div>
+      <div class="spacer"></div>
+      <button class="readiness-pill" id="readiness-pill" data-action="show-readiness" title="Deployment readiness"><span class="dot"></span><span id="readiness-text">Checking…</span></button>
+    </div>
+
+    <main>
+      <section class="view active" id="view-workspace" role="tabpanel"></section>
+      <section class="view" id="view-deploy" role="tabpanel"></section>
+      <section class="view" id="view-activity" role="tabpanel"></section>
+      <section class="view" id="view-models" role="tabpanel"></section>
+    </main>
+  </div>
+
+  <div id="overlay"></div>
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+
+  <!-- Icon set (stroke icons drawn for Xora). -->
+  <svg width="0" height="0" class="icon-defs" aria-hidden="true">
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.6-4.5L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.6 4.5L20 16"/><path d="M20 20v-4h-4"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/></symbol>
+    <symbol id="i-rocket" viewBox="0 0 24 24"><path d="M5 19l3.5-3.5"/><path d="M14.5 4.5c2.5-1 5-.5 5-.5s.5 2.5-.5 5l-6 6-4-4 6-6.5Z"/><path d="M9 11 6 10.5 4 12.5l3.5 1M13 15l.5 3-2 2-1-3.5"/><circle cx="15.5" cy="8.5" r="1.2"/></symbol>
+    <symbol id="i-activity" viewBox="0 0 24 24"><path d="M3 12h4l2.5-6 5 12 2.5-6h4"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4 2.8 19.5h18.4L12 4Z"/><path d="M12 10v4M12 17h.01"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="18.5" cy="12" r="1.2"/></symbol>
+    <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 5h5v5M19 5l-8 8"/><path d="M18 14v4a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h4"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="11" height="11" rx="2.5"/><path d="M16 8V6.5A1.5 1.5 0 0 0 14.5 5h-8A1.5 1.5 0 0 0 5 6.5v8A1.5 1.5 0 0 0 6.5 16H8"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3.5H7.5A1.5 1.5 0 0 0 6 5v14a1.5 1.5 0 0 0 1.5 1.5h9A1.5 1.5 0 0 0 18 19V7.5l-4-4Z"/><path d="M14 3.5v4h4"/></symbol>
+    <symbol id="i-package" viewBox="0 0 24 24"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 20c.8-3.5 3.6-5.5 7-5.5s6.2 2 7 5.5"/></symbol>
+    <symbol id="i-building" viewBox="0 0 24 24"><rect x="5" y="3.5" width="14" height="17" rx="1.5"/><path d="M9 8h1.5M13.5 8H15M9 12h1.5M13.5 12H15M10 20.5V17h4v3.5"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="14" r="4"/><path d="m11 11 8-8M16 6l2 2M14 8l2 2"/></symbol>
+    <symbol id="i-log" viewBox="0 0 24 24"><path d="M5 5h14M5 9.5h14M5 14h9M5 18.5h6"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5L8 5.5Z"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2"/></symbol>
+    <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 18.5h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.2 10 4.3 4.3 0 0 0 7 18.5Z"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3.5 5 6v5.5c0 4.3 3 7.6 7 9 4-1.4 7-4.7 7-9V6l-7-2.5Z"/><path d="m9 12 2.2 2.2L15.5 10"/></symbol>
+    <symbol id="i-sync" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7" ry="2.5"/><path d="M5 6v6c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5V6"/><path d="M5 12v6c0 1.4 3.1 2.5 7 2.5 1.2 0 2.4-.1 3.4-.3"/><path d="M19 15.5v3h-3"/></symbol>
+    <symbol id="i-pipeline" viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="2"/><circle cx="18.5" cy="6" r="2"/><circle cx="18.5" cy="18" r="2"/><path d="M7.5 12h4l5-5.2M11.5 12l5 5.2"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M10 7V5h4v2M7 7l1 12.5h8L17 7"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M15.5 5.5l3 3L9 18H6v-3l9.5-9.5Z"/></symbol>
+    <symbol id="i-history" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.5"/><path d="M4 4.5v4h4M12 8v4.5l3 2"/></symbol>
+    <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r=".8"/></symbol>
+    <symbol id="i-retry" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.5"/><path d="M4 4.5v4h4"/></symbol>
+    <symbol id="i-vs" viewBox="0 0 24 24"><path d="M17 3.5 9.5 10.5 5.5 7.5 3.5 8.5v7l2 1 4-3 7.5 7 3.5-1.5v-14L17 3.5Z"/><path d="M17 8.5 13 12l4 3.5v-7Z"/></symbol>
+  </svg>
+  <script src="models.js"></script>
+</body>
+</html>

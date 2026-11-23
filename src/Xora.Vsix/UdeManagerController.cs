@@ -29,6 +29,10 @@ namespace Xora.Vsix
     internal sealed partial class UdeManagerController : IDisposable
     {
         private readonly XoraPackage package;
+
+        /// <summary>A UDE deployment is running (Model Management waits for it).</summary>
+        internal bool IsDeploying => orchestrator.IsRunning;
+
         private readonly UdeStore store;
         private readonly SecretStore secrets;
         private readonly PacCli pac;
@@ -93,7 +97,7 @@ namespace Xora.Vsix
             }
 
             var requested = (args ?? string.Empty).Trim().ToLowerInvariant();
-            pendingView = requested == "deploy" || requested == "activity" || requested == "workspace" || requested == "models" ? requested : null;
+            pendingView = requested == "deploy" || requested == "activity" || requested == "workspace" ? requested : null;
             if (view == null)
             {
                 view = window.View;
@@ -167,21 +171,6 @@ namespace Xora.Vsix
                     break;
                 case "installPac":
                     Run(InstallPacAsync);
-                    break;
-                case "modelExport":
-                    ExportModel(message.Model);
-                    break;
-                case "modelImportPick":
-                    PickModelFile();
-                    break;
-                case "modelImport":
-                    ImportModel(message.Replace, message.Text);
-                    break;
-                case "modelDelete":
-                    DeleteModel(message.Model, message.Text);
-                    break;
-                case "modelReveal":
-                    RevealModelFile();
                     break;
                 case "cancelSignIn":
                     signInCts?.Cancel();
@@ -822,7 +811,7 @@ namespace Xora.Vsix
                     Source = draft.Source,
                     PackagePath = draft.PackagePath,
                     IncrementalCompile = draft.IncrementalCompile,
-                    BuildFirst = draft.BuildFirst,
+
                 });
                 foreach (var target in targets)
                 {

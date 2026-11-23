@@ -194,9 +194,11 @@ namespace Xora.Ude.Deployment
                     }
                     else
                     {
-                        if (DeploymentOrchestrator.BuildsFirst(request))
+                        if (installed.CanBuild || (request.ProjectFiles != null && request.ProjectFiles.Count > 0))
                         {
-                            Add(ReadinessSeverity.Info, "Builds " + installed.Package + " first", "Visual Studio builds " + string.Join(", ", request.ProjectFiles.Select(Path.GetFileNameWithoutExtension)) + "; nothing is packaged or deployed unless the build succeeds.");
+                            Add(ReadinessSeverity.Info, "Builds " + installed.Package + " first", installed.CanBuild
+                                ? "Microsoft's model build (X++ compiler, labels, reports, best practices) runs on the current metadata; nothing is packaged or deployed unless it succeeds."
+                                : "Visual Studio builds " + string.Join(", ", request.ProjectFiles.Select(Path.GetFileNameWithoutExtension)) + "; nothing is packaged or deployed unless it succeeds.");
                         }
                         else if (installed.Stale)
                         {
@@ -204,11 +206,7 @@ namespace Xora.Ude.Deployment
                         }
                         else
                         {
-                            if (request.BuildFirst && (request.ProjectFiles == null || request.ProjectFiles.Count == 0))
-                            {
-                                Add(ReadinessSeverity.Info, "Not built first", "No project of " + installed.Package + " is in the open solution, so its last build is packaged.");
-                            }
-
+                            Add(ReadinessSeverity.Warning, "Not built first", "Microsoft's model build is not on this machine and no project of " + installed.Package + " is in the open solution, so its last build is packaged.");
                             Add(ReadinessSeverity.Info, "Deploys the build from " + Age(installed.BuiltUtc.Value, nowUtc), "Xora packages the compiled binaries of " + installed.Package + " from " + installed.PackagesRoot + " with Microsofts packaging tools; it does not compile.");
                         }
 

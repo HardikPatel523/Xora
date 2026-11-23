@@ -58,7 +58,9 @@
     <Compile Include="CommandHandlers.cs" />
     <Compile Include="UdeManagerToolWindow.cs" />
     <Compile Include="UdeManagerController.cs" />
-    <Compile Include="UdeManagerController.Models.cs" />
+    <Compile Include="UdeManagerController.Build.cs" />
+    <Compile Include="ModelManagementController.cs" />
+    <Compile Include="ModelManagementToolWindow.cs" />
   </ItemGroup>
   <ItemGroup>
     <None Include="source.extension.vsixmanifest">

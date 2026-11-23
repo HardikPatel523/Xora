@@ -48,9 +48,13 @@ namespace Xora.Ude.Deployment
         /// <summary>Builds models before their installed build is packaged (set by the Visual Studio side).</summary>
         public IModelBuilder Builder { get; set; }
 
-        /// <summary>True when this request builds in Visual Studio before packaging. Public for tests.</summary>
-        public static bool BuildsFirst(DeploymentRequest request) =>
-            request.Source == PackageSource.InstalledModel && request.BuildFirst && request.ProjectFiles != null && request.ProjectFiles.Count > 0 && request.Mode != DeploymentMode.SyncOnly;
+        /// <summary>Installed models are always built before they are packaged. Public for tests.</summary>
+        public static bool BuildsFirst(DeploymentRequest request) => BuildsFirst(request, Packaging.MetadataModelBuilder.LocateBuildProject() != null);
+
+        /// <summary>Builds when Microsoft's model build is on the machine, or the model's project is in the open solution. Public for tests.</summary>
+        public static bool BuildsFirst(DeploymentRequest request, bool modelBuildAvailable) =>
+            request.Source == PackageSource.InstalledModel && request.Mode != DeploymentMode.SyncOnly &&
+            (modelBuildAvailable || (request.ProjectFiles != null && request.ProjectFiles.Count > 0));
 
         /// <summary>Raised (on a worker thread) whenever the running record changes.</summary>
         public event Action<DeploymentRecord> Changed;
@@ -101,12 +105,12 @@ namespace Xora.Ude.Deployment
                 OwnerProcessId = System.Diagnostics.Process.GetCurrentProcess().Id,
             };
 
-            if (method == DeploymentMethods.PacCli && BuildsFirst(request))
+            if (method == DeploymentMethods.PacCli && Builder != null && BuildsFirst(request))
             {
                 record.Stages.Add(new DeploymentStage
                 {
                     Key = StageBuild,
-                    Title = "Build " + request.Model + " in Visual Studio",
+                    Title = "Build " + (request.Package ?? request.Model),
                     State = StageState.Pending,
                 });
             }
@@ -532,7 +536,7 @@ namespace Xora.Ude.Deployment
             var stage = record.Stages.First(s => s.Key == StageBuild);
             stage.State = StageState.Running;
             stage.StartedUtc = DateTime.UtcNow;
-            stage.Detail = string.Join(", ", request.ProjectFiles.Select(Path.GetFileNameWithoutExtension));
+            stage.Detail = "Building…";
             record.LogFile = store.NewLogFile(record.Id, "package");
             Save(record, true);
             using (var log = new StreamWriter(record.LogFile, true, new System.Text.UTF8Encoding(false)))
@@ -548,16 +552,15 @@ namespace Xora.Ude.Deployment
 
                 if (Builder == null)
                 {
-                    Write("FAILED: no Visual Studio build is available.");
-                    FailStage(record, stage, "Building needs Visual Studio with the model's project open.");
+                    Write("FAILED: no build is available.");
+                    FailStage(record, stage, "Building needs Visual Studio on a development VM.");
                     return false;
                 }
 
                 ModelBuildResult result;
                 try
                 {
-                    Write("Building " + request.Model + ": " + string.Join(", ", request.ProjectFiles));
-                    result = await Builder.BuildAsync(request.Model, request.ProjectFiles, Write, token).ConfigureAwait(false);
+                    result = await Builder.BuildAsync(request, Write, token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException)
                 {

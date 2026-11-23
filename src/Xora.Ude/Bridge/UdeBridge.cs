@@ -424,7 +424,7 @@ namespace Xora.Ude.Bridge
 
             draft.Mode = mode;
             draft.DbSync = sync;
-            draft.BuildFirst = !(Get(data, "buildFirst") is bool buildFirst) || buildFirst;
+
             var source = Str(data, "source", 16) ?? "package";
             if (source != "package" && source != "compile" && source != "installed")
             {

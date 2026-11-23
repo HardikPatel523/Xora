@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.ComponentModel.Design;
 using System.Linq;
 using Microsoft.VisualStudio.Shell;
@@ -58,8 +58,11 @@ namespace Xora.Vsix
             // Xora.ModelDependencies [model or package]: the dependency graph of that item (default: the active project's model).
             commands.AddCommand(Create(package, XoraIds.ModelDependencies, args => package.Controller.ShowModelDependenciesAsync(args)));
 
-            // Xora.UdeManager [workspace | deploy | activity | models]: the UDE Manager tool window, optionally on a view.
+            // Xora.UdeManager [workspace | deploy | activity]: the UDE Manager tool window, optionally on a view.
             commands.AddCommand(Create(package, XoraIds.UdeManager, args => package.Ude.ShowAsync(args)));
+
+            // Xora.ModelManagement: export, import, replace and delete of this machine's models (ModelUtil.exe).
+            commands.AddCommand(Create(package, XoraIds.ModelManagement, args => package.Models.ShowAsync()));
             commands.AddCommand(Create(package, XoraIds.Diagnostics, async args =>
             {
                 await package.Controller.RunDiagnosticsAsync(args);
