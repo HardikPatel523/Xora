@@ -684,3 +684,16 @@ textarea.input { height: auto; padding: 8px 11px; }
   .scrim { padding: 10px; }
   .top-actions .btn .label-text { display: none; }
 }
+
+/* Models on this machine */
+.model-row { display: flex; align-items: center; gap: 12px; padding: 10px 2px; border-bottom: 1px solid var(--line); }
+.model-row:last-child { border-bottom: 0; }
+.model-row .who { flex: 1; min-width: 0; }
+.model-row .name { font-weight: 600; }
+.model-row .sub { color: var(--text-3); font-size: 12px; margin-top: 2px; }
+.model-row .actions { display: flex; gap: 6px; flex: none; }
+.btn.danger { color: var(--bad); }
+.btn.danger:not(.ghost) { background: var(--bad); color: #fff; border-color: var(--bad); }
+ol.steps { margin: 6px 0 0 18px; padding: 0; }
+ol.steps li { margin: 3px 0; }
+@media (max-width: 560px) { .model-row { flex-wrap: wrap; } .model-row .actions { width: 100%; } }

@@ -83,6 +83,7 @@ namespace Xora.Ude.Bridge
             ["source"] = SourceName(p.Source),
             ["packagePath"] = p.PackagePath,
             ["incrementalCompile"] = p.IncrementalCompile,
+            ["buildFirst"] = p.BuildFirst,
             ["updated"] = Iso(p.UpdatedUtc),
         };
 

@@ -48,6 +48,7 @@ Statuses: **Connected** (validated; "Last checked" shows when), **Sign-in requir
 2. **Source:** the model. The active project's model is suggested; models of the open solution come first, then installed custom models.
 3. **Package:**
    - *Installed model* (default when the model has no X++ solution folder): the latest **build** of the model's package on this machine (`PackagesLocalDirectory\<Package>\bin`), packaged with Microsoft's tools and converted to a unified package once, in `%LOCALAPPDATA%\Xora\ude\packages\<deployment>`. It does not compile: if model files were saved after the last build, Readiness warns *Changed since the last build*. Mode is always *Full model* (Package Deployer imports the whole package); *Model tables* sync is the default. Packaging a small model takes about 15 seconds on the reference VM. Microsoft's packaging script creates an empty `AdditionalFiles` folder in the package folder, as it does for any deployable package.
+     **Build first** (on by default when the model's D365 project is in the open solution): Visual Studio builds the model's projects first, through the public DTE API (`SolutionBuild.BuildProject` with the project's unique name from the active configuration's solution contexts, because D365 projects expose no path through `Project` automation). It is the same build as *Build* in Solution Explorer, so it respects the project's own settings, such as database sync on build. Nothing is packaged or deployed unless the build succeeds. Without the project in the solution, the last build is packaged and Readiness says so.
    - *Existing package*: a `.zip` from `pac package compile --package-type erp` or the *Create Deployable Package* task with "Power Platform Unified Package". Legacy LCS packages are a different format; convert them with `ModelUtil.exe -convertToUnifiedPackage` (Microsoft FAQ).
    - *Compile & deploy*: available when the model is listed in an X++ solution's `.erp/xpp.json`. It compiles once into a folder Xora owns, then deploys that exact ZIP.
 4. **Targets:** one or more environments.
@@ -71,6 +72,24 @@ Select several targets. The package is prepared and hashed (SHA-256) once, and e
 ### Classic Visual Studio projects
 
 Microsoft's in-VS deployment (Extensions › Dynamics 365 › Deploy › *Deploy Models to Online Environment*, or the project property *Deploy changes to online environment* = True and build) builds and deploys in one step to the environment Visual Studio is connected to. It has no public API, so Xora does not trigger it. To deploy a classic project with Xora, deploy a package produced by a pipeline (or by `pac package compile` after moving the model into an X++ solution layout).
+
+## Models on this machine
+
+The **Models** tab (`Xora.UdeManager models`) manages the custom models in this development VM's metadata store with Microsoft's `ModelUtil.exe` (Microsoft Learn: *Export and import models*). It does not touch a UDE.
+
+| Action | What Xora runs | How success is checked |
+|---|---|---|
+| **Export…** | `ModelUtil -export -metadatastorepath=… -modelname=…`, into a temporary folder, then moved to the file you chose | the `.axmodel` exists |
+| **Import model…** | Reads the file's descriptor first (model, package, publisher, version, layer), then `ModelUtil -import -metadatastorepath=… -file=…` | the model's descriptor is in the store. ModelUtil exits 0 even when it refuses an existing model, so the exit code is not trusted. |
+| **Replace** (importing a model that is installed) | Backup export, then `-delete`, then `-import`. Confirmed by typing the model name. | as above. If the import fails after the delete, the message names the backup to restore. |
+| **Delete…** | Backup export, then `ModelUtil -delete …` | the descriptor is gone |
+
+- **Backups** go to `%LOCALAPPDATA%\Xora\ude\model-backups\<model>-<time>.axmodel` before anything is removed.
+- **Delete confirmation:** ModelUtil asks *Are you sure you want to delete model … (Y/N)* and needs a real console. It has no supported way to skip that (an undocumented `-force` string exists but does not skip it), so Xora opens ModelUtil in its own console window and you type **Y** there.
+- **Files in use:** before a delete or replace, Xora checks whether the package's `bin\*.dll` files are held open. On the reference VM the local AOS holds them, so stop the *World Wide Web Publishing* service and the *Microsoft Dynamics 365 Unified Operations: Batch Management Service* first. Otherwise Xora refuses and changes nothing.
+- **Visual Studio can stay open.** After a change, Xora refreshes its own model lists. Visual Studio's *Extensions › Dynamics 365 › Model Management › Refresh models* has no public command or API (it is not among the 5,591 named DTE commands), so Xora lists it as the next step, with *Build models* and *Synchronize database*, instead of automating the menu.
+- When the last model of a package is deleted, its package folder with the compiled files stays in place, and Xora names it. Removing it is your decision.
+- Writing to `PackagesLocalDirectory` needs Visual Studio running as administrator on a development VM.
 
 ## Azure DevOps pipelines (multi-UDE at scale)
 

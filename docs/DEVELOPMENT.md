@@ -53,7 +53,7 @@ Xora.PerformanceLens project                            (scan only the active pr
 Xora.PerformanceLens I4C                                (scan an installed model by name)
 Xora.ModelDependencies                                  (dependency graph of the active project's model)
 Xora.ModelDependencies ApplicationSuite                 (a model or package by name)
-Xora.UdeManager                                         (UDE Manager window; optional view: workspace | deploy | activity)
+Xora.UdeManager                                         (UDE Manager window; optional view: workspace | deploy | activity | models)
 Xora.Diagnostics page perf                              (DEBUG: logs the Performance Lens state to the Xora output)
 Xora.Diagnostics page perfopen - index-leading-key      (DEBUG: selects the first finding of a rule and opens its source)
 Xora.Diagnostics page mg                                (DEBUG: logs the model graph state)
@@ -84,7 +84,7 @@ Xora.Diagnostics navigate /Tables/CustTable/Methods/insert
 
 ## Tests
 
-- `UdeTests.cs` and `PacInstallerTests.cs` (UDE Manager engine, PAC CLI install, installed-model packaging and Package Deployer deployment) need no PAC CLI, network or UDE; the packaging tools and nuget.org are scripted fakes.
+- `UdeTests.cs`, `PacInstallerTests.cs` and `ModelManagementTests.cs` (UDE Manager engine, PAC CLI install, installed-model packaging and Package Deployer deployment) need no PAC CLI, network or UDE; the packaging tools and nuget.org are scripted fakes.
 - `XppQueryScannerTests`, `PerformanceLensTests`, `TraceImportTests` and `ModelDependencyTests` build sanitized metadata on the fly with `MetadataFixture` (descriptors, tables, table extensions, views, forms, classes and `.rnrproj` files with the real XML shapes) in a temporary folder.
 - `MetadataIntegrationTests` (category Integration) scan the largest custom model installed on the machine and build its dependency graph; they need no database and are Inconclusive when no metadata folder exists. They write a summary to `%TEMP%\xora-perf-scan.txt` and the page payloads to `%TEMP%\xora-*.json`.
 

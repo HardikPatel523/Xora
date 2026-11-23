@@ -19,6 +19,12 @@ namespace Xora.Ude.Pac
         /// <summary>Show a console window (interactive sign-in needs a window for the Microsoft sign-in broker).</summary>
         public bool ShowWindow { get; set; }
 
+        /// <summary>
+        /// Runs in its own console window with nothing redirected, so the developer can answer the tool's own prompt
+        /// (for example ModelUtil's delete confirmation). No output is captured; callers verify the outcome themselves.
+        /// </summary>
+        public bool Interactive { get; set; }
+
         public TimeSpan Timeout { get; set; } = TimeSpan.FromHours(3);
 
         public string CommandLine
@@ -65,6 +71,11 @@ namespace Xora.Ude.Pac
         public async Task<ProcessResult> RunAsync(ProcessRequest request, Action<string> onLine, CancellationToken cancellationToken)
         {
             var result = new ProcessResult();
+            if (request.Interactive)
+            {
+                return await RunInteractiveAsync(request, cancellationToken).ConfigureAwait(false);
+            }
+
             var info = new ProcessStartInfo(request.FileName, request.CommandLine)
             {
                 UseShellExecute = false,
@@ -130,6 +141,26 @@ namespace Xora.Ude.Pac
             }
 
             return result;
+        }
+
+        private static async Task<ProcessResult> RunInteractiveAsync(ProcessRequest request, CancellationToken cancellationToken)
+        {
+            var info = new ProcessStartInfo(request.FileName, request.CommandLine)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = false,
+                WorkingDirectory = string.IsNullOrEmpty(request.WorkingDirectory) ? System.Environment.CurrentDirectory : request.WorkingDirectory,
+            };
+
+            using (var process = Process.Start(info))
+            using (var timeout = new CancellationTokenSource(request.Timeout))
+            using (var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token))
+            using (linked.Token.Register(() => KillTree(process)))
+            {
+                await Task.Run(() => process.WaitForExit(), CancellationToken.None).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                return new ProcessResult { ExitCode = process.ExitCode, TimedOut = timeout.IsCancellationRequested };
+            }
         }
 
         private static void KillTree(Process process)

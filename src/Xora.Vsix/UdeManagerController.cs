@@ -61,6 +61,7 @@ namespace Xora.Vsix
                 new PacDeploymentProvider(pac, tenants),
                 new AzureDevOpsDeploymentProvider(secrets),
             });
+            orchestrator.Builder = this;
             orchestrator.Changed += OnDeploymentChanged;
 
             try
@@ -92,7 +93,7 @@ namespace Xora.Vsix
             }
 
             var requested = (args ?? string.Empty).Trim().ToLowerInvariant();
-            pendingView = requested == "deploy" || requested == "activity" || requested == "workspace" ? requested : null;
+            pendingView = requested == "deploy" || requested == "activity" || requested == "workspace" || requested == "models" ? requested : null;
             if (view == null)
             {
                 view = window.View;
@@ -166,6 +167,21 @@ namespace Xora.Vsix
                     break;
                 case "installPac":
                     Run(InstallPacAsync);
+                    break;
+                case "modelExport":
+                    ExportModel(message.Model);
+                    break;
+                case "modelImportPick":
+                    PickModelFile();
+                    break;
+                case "modelImport":
+                    ImportModel(message.Replace, message.Text);
+                    break;
+                case "modelDelete":
+                    DeleteModel(message.Model, message.Text);
+                    break;
+                case "modelReveal":
+                    RevealModelFile();
                     break;
                 case "cancelSignIn":
                     signInCts?.Cancel();
@@ -622,12 +638,55 @@ namespace Xora.Vsix
                 {
                     Collect(project, result, 0);
                 }
+
+                // D365 projects (.rnrproj) expose no name or path through Project automation (verified in VS 2026);
+                // the solution's build contexts list them by their solution-relative unique name.
+                foreach (var file in D365BuildContexts(dte).Keys)
+                {
+                    if (!result.Contains(file, StringComparer.OrdinalIgnoreCase))
+                    {
+                        result.Add(file);
+                    }
+                }
             }
             catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException || ex is InvalidOperationException || ex is ArgumentException)
             {
             }
 
             return result;
+        }
+
+        /// <summary>
+        /// D365 project files of the open solution mapped to their unique names (what <c>SolutionBuild.BuildProject</c>
+        /// takes), from the active configuration's solution contexts.
+        /// </summary>
+        private static Dictionary<string, string> D365BuildContexts(DTE dte)
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var folder = Path.GetDirectoryName(dte.Solution.FullName);
+            var contexts = dte.Solution.SolutionBuild?.ActiveConfiguration?.SolutionContexts;
+            if (contexts == null || string.IsNullOrEmpty(folder))
+            {
+                return map;
+            }
+
+            foreach (SolutionContext context in contexts)
+            {
+                var unique = context.ProjectName;
+                if (string.IsNullOrEmpty(unique) || !unique.EndsWith(".rnrproj", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var file = Path.GetFullPath(Path.IsPathRooted(unique) ? unique : Path.Combine(folder, unique));
+                if (File.Exists(file))
+                {
+                    map[file] = unique;
+                }
+            }
+
+            return map;
         }
 
         private static void Collect(Project project, List<string> result, int depth)
@@ -699,6 +758,7 @@ namespace Xora.Vsix
                 draft.Modules = new List<string> { model.Package };
             }
 
+            draft.ProjectFiles = model?.ProjectFiles?.ToList() ?? new List<string>();
             var issues = await Task.Run(() => ReadinessService.Check(
                 draft,
                 environments,
@@ -740,6 +800,7 @@ namespace Xora.Vsix
             draft.SolutionRoot = model?.SolutionRoot;
             draft.Package = model?.Installed?.Package ?? model?.Package;
             draft.PackagesRoot = model?.Installed?.PackagesRoot;
+            draft.ProjectFiles = model?.ProjectFiles?.ToList() ?? new List<string>();
             draft.ProjectFile = model?.ProjectFile;
             draft.SourceCommit = ModelDiscovery.ReadCommit(model?.SolutionRoot ?? model?.ProjectFile);
             if (draft.DbSync == DbSyncMode.Module)
@@ -761,6 +822,7 @@ namespace Xora.Vsix
                     Source = draft.Source,
                     PackagePath = draft.PackagePath,
                     IncrementalCompile = draft.IncrementalCompile,
+                    BuildFirst = draft.BuildFirst,
                 });
                 foreach (var target in targets)
                 {
@@ -818,7 +880,7 @@ namespace Xora.Vsix
             var dialog = new Microsoft.Win32.OpenFileDialog
             {
                 Title = "Choose a deployable package",
-                Filter = "Deployable package (*.zip)|*.zip",
+                Filter = "Deployable package (*.zip)|*.zip|Unified package (TemplatePackage.dll)|TemplatePackage.dll",
                 CheckFileExists = true,
                 InitialDirectory = last != null && Directory.Exists(Path.GetDirectoryName(last)) ? Path.GetDirectoryName(last) : null,
             };

@@ -26,6 +26,9 @@ namespace Xora.Ude.Workspace
 
         public string ProjectFile { get; set; }
 
+        /// <summary>Every D365 project file of the open solution that belongs to this model.</summary>
+        public List<string> ProjectFiles { get; set; } = new List<string>();
+
         public string DescriptorFile { get; set; }
 
         /// <summary>Custom packages this model's package references (must already be on the target, or deployed with it).</summary>
@@ -95,6 +98,7 @@ namespace Xora.Ude.Workspace
 
                     var candidate = Get(project.Model);
                     candidate.Projects.Add(project.ProjectName ?? Path.GetFileNameWithoutExtension(file));
+                    candidate.ProjectFiles.Add(file);
                     if (candidate.ProjectFile == null || string.Equals(file, activeProjectFile, StringComparison.OrdinalIgnoreCase))
                     {
                         candidate.ProjectFile = file;

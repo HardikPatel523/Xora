@@ -194,12 +194,21 @@ namespace Xora.Ude.Deployment
                     }
                     else
                     {
-                        if (installed.Stale)
+                        if (DeploymentOrchestrator.BuildsFirst(request))
+                        {
+                            Add(ReadinessSeverity.Info, "Builds " + installed.Package + " first", "Visual Studio builds " + string.Join(", ", request.ProjectFiles.Select(Path.GetFileNameWithoutExtension)) + "; nothing is packaged or deployed unless the build succeeds.");
+                        }
+                        else if (installed.Stale)
                         {
                             Add(ReadinessSeverity.Warning, "Changed since the last build", installed.Package + " was changed " + Age(installed.ChangedUtc.Value, nowUtc) + " but last built " + Age(installed.BuiltUtc.Value, nowUtc) + ". Build the model in Visual Studio first, or the deployment will not contain those changes.");
                         }
                         else
                         {
+                            if (request.BuildFirst && (request.ProjectFiles == null || request.ProjectFiles.Count == 0))
+                            {
+                                Add(ReadinessSeverity.Info, "Not built first", "No project of " + installed.Package + " is in the open solution, so its last build is packaged.");
+                            }
+
                             Add(ReadinessSeverity.Info, "Deploys the build from " + Age(installed.BuiltUtc.Value, nowUtc), "Xora packages the compiled binaries of " + installed.Package + " from " + installed.PackagesRoot + " with Microsofts packaging tools; it does not compile.");
                         }
 

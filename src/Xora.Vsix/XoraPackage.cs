@@ -31,7 +31,7 @@ namespace Xora.Vsix
 
         public const string UdeToolWindowString = "6f0b8a52-3c41-4d7e-9a9e-2b8f1c7d5e13";
 
-        public const string Version = "0.11.3-preview";
+        public const string Version = "0.11.4-preview";
     }
 
     [PackageRegistration(UseManagedResourcesOnly = true, AllowsBackgroundLoading = true)]

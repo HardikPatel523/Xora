@@ -27,6 +27,7 @@ namespace Xora.Ude.Deployment
     public sealed class DeploymentOrchestrator
     {
         public const string StagePackage = "package";
+        public const string StageBuild = "build";
 
         private readonly UdeStore store;
         private readonly PacCli pac;
@@ -43,6 +44,13 @@ namespace Xora.Ude.Deployment
             this.providers = providers.ToDictionary(p => p.Method);
             this.packager = packager ?? new InstalledModelPackager(new ProcessRunner());
         }
+
+        /// <summary>Builds models before their installed build is packaged (set by the Visual Studio side).</summary>
+        public IModelBuilder Builder { get; set; }
+
+        /// <summary>True when this request builds in Visual Studio before packaging. Public for tests.</summary>
+        public static bool BuildsFirst(DeploymentRequest request) =>
+            request.Source == PackageSource.InstalledModel && request.BuildFirst && request.ProjectFiles != null && request.ProjectFiles.Count > 0 && request.Mode != DeploymentMode.SyncOnly;
 
         /// <summary>Raised (on a worker thread) whenever the running record changes.</summary>
         public event Action<DeploymentRecord> Changed;
@@ -92,6 +100,16 @@ namespace Xora.Ude.Deployment
                 State = DeploymentState.Running,
                 OwnerProcessId = System.Diagnostics.Process.GetCurrentProcess().Id,
             };
+
+            if (method == DeploymentMethods.PacCli && BuildsFirst(request))
+            {
+                record.Stages.Add(new DeploymentStage
+                {
+                    Key = StageBuild,
+                    Title = "Build " + request.Model + " in Visual Studio",
+                    State = StageState.Pending,
+                });
+            }
 
             if (method == DeploymentMethods.PacCli && request.Mode != DeploymentMode.SyncOnly)
             {
@@ -257,7 +275,30 @@ namespace Xora.Ude.Deployment
             string packageHash = null;
             try
             {
-                if (record.Stages.Count > 0)
+                var built = true;
+                if (record.Stages.Any(s => s.Key == StageBuild))
+                {
+                    built = await BuildAsync(record, request, token).ConfigureAwait(false);
+                }
+
+                if (!built)
+                {
+                    foreach (var stage in record.Stages.Where(s => s.State == StageState.Pending))
+                    {
+                        stage.State = StageState.Skipped;
+                    }
+
+                    foreach (var target in record.Targets)
+                    {
+                        target.State = token.IsCancellationRequested ? DeploymentState.Canceled : DeploymentState.Skipped;
+                        target.Error = "Not started: the model did not build.";
+                        SkipAll(target);
+                    }
+
+                    return;
+                }
+
+                if (record.Stages.Any(s => s.Key == StagePackage))
                 {
                     (packagePath, packageHash) = await PreparePackageAsync(record, request, targets[0], token).ConfigureAwait(false);
                     if (packagePath == null)
@@ -418,11 +459,11 @@ namespace Xora.Ude.Deployment
 
         private async Task<(string path, string hash)> PreparePackageAsync(DeploymentRecord record, DeploymentRequest request, UdeEnvironment firstTarget, CancellationToken token)
         {
-            var stage = record.Stages[0];
+            var stage = record.Stages.First(s => s.Key == StagePackage);
             stage.State = StageState.Running;
             stage.StartedUtc = DateTime.UtcNow;
             Save(record, true);
-            record.LogFile = store.NewLogFile(record.Id, "package");
+            record.LogFile = record.LogFile ?? store.NewLogFile(record.Id, "package");
             string path;
             using (var log = new StreamWriter(record.LogFile, true, new System.Text.UTF8Encoding(false)))
             {
@@ -482,6 +523,61 @@ namespace Xora.Ude.Deployment
                 stage.Detail = Path.GetFileName(path) + " · " + FormatBytes(record.PackageBytes) + " · sha256 " + hash.Substring(0, 12);
                 Save(record, true);
                 return (path, hash);
+            }
+        }
+
+        /// <summary>Builds the model's projects in Visual Studio; nothing is packaged unless the build succeeded.</summary>
+        private async Task<bool> BuildAsync(DeploymentRecord record, DeploymentRequest request, CancellationToken token)
+        {
+            var stage = record.Stages.First(s => s.Key == StageBuild);
+            stage.State = StageState.Running;
+            stage.StartedUtc = DateTime.UtcNow;
+            stage.Detail = string.Join(", ", request.ProjectFiles.Select(Path.GetFileNameWithoutExtension));
+            record.LogFile = store.NewLogFile(record.Id, "package");
+            Save(record, true);
+            using (var log = new StreamWriter(record.LogFile, true, new System.Text.UTF8Encoding(false)))
+            {
+                void Write(string line)
+                {
+                    lock (log)
+                    {
+                        log.WriteLine(DateTime.Now.ToString("HH:mm:ss") + "  " + line);
+                        log.Flush();
+                    }
+                }
+
+                if (Builder == null)
+                {
+                    Write("FAILED: no Visual Studio build is available.");
+                    FailStage(record, stage, "Building needs Visual Studio with the model's project open.");
+                    return false;
+                }
+
+                ModelBuildResult result;
+                try
+                {
+                    Write("Building " + request.Model + ": " + string.Join(", ", request.ProjectFiles));
+                    result = await Builder.BuildAsync(request.Model, request.ProjectFiles, Write, token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    FailStage(record, stage, "Canceled.");
+                    return false;
+                }
+
+                if (!result.Succeeded)
+                {
+                    Write("FAILED: " + result.Problem);
+                    FailStage(record, stage, result.Problem);
+                    return false;
+                }
+
+                Write("Build succeeded: " + result.Summary);
+                stage.State = StageState.Done;
+                stage.EndedUtc = DateTime.UtcNow;
+                stage.Detail = result.Summary;
+                Save(record, true);
+                return true;
             }
         }
 

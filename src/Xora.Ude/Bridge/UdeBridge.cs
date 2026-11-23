@@ -62,6 +62,9 @@ namespace Xora.Ude.Bridge
         /// <summary>installPac: the user accepted the PAC CLI package license.</summary>
         public bool AcceptLicense { get; set; }
 
+        /// <summary>modelImport: replace the installed model of the same name (backup, delete, import).</summary>
+        public bool Replace { get; set; }
+
         public string Target { get; set; }
 
         public string Text { get; set; }
@@ -101,7 +104,7 @@ namespace Xora.Ude.Bridge
         {
             "ready", "refresh", "rescan", "validate", "validateAll", "signIn", "cancelSignIn", "saveEnvironment", "removeEnvironment",
             "open", "openUrl", "readiness", "deploy", "cancelDeploy", "retry", "pickPackage", "openLog", "selectModel", "saveSettings",
-            "copy", "log", "installPac",
+            "copy", "log", "installPac", "modelExport", "modelImportPick", "modelImport", "modelDelete", "modelReveal",
         };
 
         private static readonly HashSet<string> Groups = new HashSet<string>(StringComparer.Ordinal) { string.Empty, "Personal", "Internal", "Customer", "Testing" };
@@ -195,6 +198,24 @@ namespace Xora.Ude.Bridge
                     }
 
                     message.EnvironmentId = env;
+                    break;
+
+                case "modelExport":
+                case "modelDelete":
+                    message.Model = Str(data, "model", 128);
+                    if (!UdeValidation.IsModelName(message.Model))
+                    {
+                        error = "invalid model";
+                        return false;
+                    }
+
+                    // Delete: the page sends the model name the developer typed; VS compares it again.
+                    message.Text = Str(data, "confirm", 128);
+                    break;
+
+                case "modelImport":
+                    message.Replace = Get(data, "replace") is bool replace && replace;
+                    message.Text = Str(data, "confirm", 128);
                     break;
 
                 case "selectModel":
@@ -403,6 +424,7 @@ namespace Xora.Ude.Bridge
 
             draft.Mode = mode;
             draft.DbSync = sync;
+            draft.BuildFirst = !(Get(data, "buildFirst") is bool buildFirst) || buildFirst;
             var source = Str(data, "source", 16) ?? "package";
             if (source != "package" && source != "compile" && source != "installed")
             {

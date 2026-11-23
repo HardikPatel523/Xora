@@ -16,6 +16,7 @@
     envs: [],
     pac: {},
     installingPac: false,
+    modelOp: null,
     pacInstall: {},
     settings: {},
     running: false,
@@ -25,7 +26,7 @@
     selectedEnv: null,
     envQuery: '',
     group: 'All',
-    draft: { model: null, source: 'package', packagePath: null, packageInfo: null, mode: 'Incremental', dbSync: 'None', targets: [], stopOnFailure: true, incrementalCompile: true },
+    draft: { model: null, source: 'package', packagePath: null, packageInfo: null, mode: 'Incremental', dbSync: 'None', targets: [], stopOnFailure: true, incrementalCompile: true, buildFirst: true },
     draftTouched: false,
     readiness: null,
     readinessReq: 0,
@@ -92,7 +93,7 @@
   // ------------------------------------------------------------------ navigation
 
   function setView(view) {
-    if (!['workspace', 'deploy', 'activity'].includes(view)) return;
+    if (!['workspace', 'deploy', 'activity', 'models'].includes(view)) return;
     S.view = view;
     $$('.tab').forEach(t => t.setAttribute('aria-selected', String(t.dataset.view === view)));
     $$('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + view));
@@ -108,6 +109,78 @@
     if (S.view === 'workspace') renderWorkspace();
     if (S.view === 'deploy') renderDeploy();
     if (S.view === 'activity') renderActivity();
+    if (S.view === 'models') renderModels();
+  }
+
+  // ------------------------------------------------------------------ models on this machine
+
+  function renderModels() {
+    const root = $('#view-models');
+    const op = S.modelOp;
+    const models = (S.workspace.models || []).filter(m => m.installed);
+    const busy = op && op.state === 'running';
+    const opTitle = op ? { export: 'Export', import: 'Import', replace: 'Replace', delete: 'Delete' }[op.op] + ' · ' + esc(op.model || '') : '';
+    let opCard = '';
+    if (op) {
+      const r = op.result || {};
+      opCard = `<div class="card" style="margin-bottom:16px"><div class="card-head">${busy ? '<span class="spinner"></span>' : icon(op.state === 'done' ? 'check' : 'alert', 'sm')}<h3>${opTitle}</h3><span class="spacer"></span>
+          <span class="tag ${busy ? 'accent' : op.state === 'done' ? 'ok' : 'bad'}">${busy ? 'Running' : op.state === 'done' ? 'Done' : 'Failed'}</span>
+          ${busy ? '' : '<button class="icon-btn" data-action="model-op-dismiss" title="Dismiss">' + icon('x', 'sm') + '</button>'}</div>
+        <div class="card-body">
+          ${op.lines.length ? `<div class="command-preview" style="max-height:180px;overflow:auto">${op.lines.slice(-30).map(esc).join('\n')}</div>` : ''}
+          ${op.state === 'failed' && op.error ? `<div class="hint" style="color:var(--bad)">${esc(op.error)}</div>` : ''}
+          ${r.file ? `<div class="hint">Saved <span class="mono">${esc(r.file)}</span> (${esc(r.size || '')}) <a href="#" data-action="model-reveal">Show in folder</a></div>` : ''}
+          ${r.backup ? `<div class="hint">Backup of the previous model: <span class="mono">${esc(r.backup)}</span></div>` : ''}
+          ${r.nextSteps && r.nextSteps.length ? `<div class="section-title" style="margin-top:12px">Next in Visual Studio</div><ol class="steps">${r.nextSteps.map(s => `<li>${esc(s)}</li>`).join('')}</ol>` : ''}
+        </div></div>`;
+    }
+
+    const rows = models.map(m => {
+      const i = m.installed;
+      const built = i.built ? 'built ' + ago(i.built) : 'not built';
+      return `<div class="model-row">
+        <div class="who"><div class="name ellipsis">${esc(m.displayName || m.name)} <span class="faint">${m.displayName && m.displayName !== m.name ? esc(m.name) : ''}</span></div>
+          <div class="sub ellipsis">Package ${esc(m.package || '-')}${m.publisher ? ' · ' + esc(m.publisher) : ''} · ${esc(built)}${i.stale ? ' · <span style="color:var(--warn)">changed since</span>' : ''}${m.inSolution ? ' · in this solution' : ''}</div></div>
+        <div class="actions">
+          <button class="btn sm" data-action="model-export" data-model="${esc(m.name)}" ${busy ? 'disabled' : ''}>Export…</button>
+          <button class="btn sm ghost danger" data-action="model-delete" data-model="${esc(m.name)}" ${busy ? 'disabled' : ''}>${icon('trash', 'sm')}Delete…</button>
+        </div></div>`;
+    }).join('');
+
+    root.innerHTML = `
+      <div class="deploy-title"><h2>Models on this machine</h2><span class="faint">custom models in the local metadata store</span><span class="spacer"></span>
+        <button class="btn sm" data-action="rescan">${icon('refresh', 'sm')}Refresh</button>
+        <button class="btn sm primary" data-action="model-import" ${busy ? 'disabled' : ''}>Import model…</button></div>
+      ${opCard}
+      <div class="card"><div class="card-body">${rows || `<div class="faint">${S.workspace.scanning ? 'Discovering models…' : 'No custom models were found in this machine\'s metadata store.'}</div>`}</div></div>
+      <div class="hint" style="margin-top:12px">Uses Microsoft's <span class="mono">ModelUtil.exe</span>. Before a delete or replace, Xora exports a backup. Delete asks for your confirmation in ModelUtil's own console window: type <b>Y</b> there. Visual Studio can stay open; Xora refreshes its own lists afterwards, and Visual Studio's <i>Refresh models</i> is listed as the next step because it has no public API.</div>`;
+  }
+
+  function importSheet(p) {
+    const replace = p.exists;
+    openModal(`<div class="sheet" role="dialog" aria-modal="true">
+      <div class="sheet-head"><div><h2>${replace ? 'Replace' : 'Import'} ${esc(p.name)}</h2><p>${esc(p.fileName)}</p></div><span class="spacer"></span><button class="icon-btn" data-action="close">${icon('x')}</button></div>
+      <div class="sheet-body">
+        <dl class="kv"><dt>Model</dt><dd>${esc(p.displayName || p.name)} <span class="mono">${esc(p.name)}</span></dd><dt>Package</dt><dd>${esc(p.package)}</dd><dt>Publisher</dt><dd>${esc(p.publisher || '-')}</dd><dt>Version</dt><dd>${esc(p.version)} · layer ${esc(String(p.layer))}</dd><dt>Into</dt><dd class="mono">${esc(p.store || '')}</dd></dl>
+        ${replace ? `<p style="margin-top:12px"><b>${esc(p.name)} is already installed.</b> Xora exports a backup, deletes it (answer <b>Y</b> in ModelUtil's console window), then imports this file.</p>
+          ${p.locked && p.locked.length ? `<div class="unknown-box">Files of ${esc(p.package)} are in use (${esc(p.locked.slice(0, 3).join(', '))}). Stop the local AOS (World Wide Web Publishing service) and the batch service first, or the replacement is refused.</div>` : ''}
+          <div class="field" style="margin-top:12px"><label for="m-confirm">Type <span class="mono">${esc(p.name)}</span> to confirm</label><input class="input" id="m-confirm" autocomplete="off" spellcheck="false"></div>` : ''}
+      </div>
+      <div class="sheet-foot"><button class="btn ghost" data-action="close">Cancel</button><button class="btn primary" data-action="model-import-go" data-replace="${replace}">${replace ? 'Back up and replace' : 'Import'}</button></div>
+    </div>`);
+  }
+
+  function deleteSheet(name) {
+    const m = modelByName(name) || { name };
+    openModal(`<div class="sheet" role="dialog" aria-modal="true">
+      <div class="sheet-head"><div><h2>Delete ${esc(name)}</h2><p>From this machine's metadata store</p></div><span class="spacer"></span><button class="icon-btn" data-action="close">${icon('x')}</button></div>
+      <div class="sheet-body">
+        <p>Xora first exports a backup to <span class="mono">%LOCALAPPDATA%\\Xora\\ude\\model-backups</span>. Then Microsoft's ModelUtil asks <i>Are you sure (Y/N)</i> in its own console window: type <b>Y</b> there.</p>
+        <p class="faint">Package ${esc(m.package || '?')}. Other models that depend on it will no longer build.</p>
+        <div class="field"><label for="m-confirm">Type <span class="mono">${esc(name)}</span> to confirm</label><input class="input" id="m-confirm" autocomplete="off" spellcheck="false"></div>
+      </div>
+      <div class="sheet-foot"><button class="btn ghost" data-action="close">Cancel</button><button class="btn danger" data-action="model-delete-go" data-model="${esc(name)}">Back up and delete</button></div>
+    </div>`);
   }
 
   function renderPill() {
@@ -382,7 +455,10 @@
         </div>
         ${d.source === 'installed' && canInstalled ? `
           <div class="hint">Packages the latest build of <b>${esc(model.package)}</b> from <span class="mono">${esc(inst.root)}</span> (built ${esc(ago(inst.built))}) with Microsoft's packaging tools, converts it to a unified package once, and deploys that same package to every target. It does not compile.</div>
-          ${inst.stale ? `<div class="hint" style="color:var(--warn)">${icon('alert', 'sm')} Changed ${esc(ago(inst.changed))}, after the last build. Build the model in Visual Studio first to include those changes.</div>` : ''}`
+          ${model.inSolution
+            ? `<div class="toggle-line" data-action="toggle-build-first"><span class="switch ${d.buildFirst ? 'on' : ''}"></span>Build ${esc((model.projects || []).join(', '))} in Visual Studio first <span class="faint">(nothing is deployed if the build fails)</span></div>`
+            : `<div class="hint">Not in the open solution, so its last build is packaged.</div>`}
+          ${inst.stale && !(model.inSolution && d.buildFirst) ? `<div class="hint" style="color:var(--warn)">${icon('alert', 'sm')} Changed ${esc(ago(inst.changed))}, after the last build.${model.inSolution ? ' Turn on building first, or build in Visual Studio.' : ' Build the model in Visual Studio first to include those changes.'}</div>` : ''}`
         : d.source === 'compile' && canCompile ? `
           <div class="hint">Runs <span class="mono">pac package compile --package-type erp --model ${esc(model.name)}</span> in <span class="mono">${esc(model.solutionRoot)}</span>, once, and deploys that exact ZIP to every target.</div>
           <div class="toggle-line" data-action="toggle" data-key="incrementalCompile"><span class="switch ${d.incrementalCompile ? 'on' : ''}"></span>Compile only changed artifacts</div>`
@@ -515,6 +591,7 @@
     } else {
       if (usesUnified()) {
         const pkg = d.source === 'installed' ? '&lt;unified package&gt;\\TemplatePackage.dll' : esc(d.packagePath);
+        if (d.source === 'installed' && model && model.inSolution && d.buildFirst) lines.push(`<span class="k">Visual Studio build</span> ${esc((model.projects || []).join(', '))}`);
         if (d.source === 'installed' && model) {
           lines.push(`<span class="k">New-XppRuntimePackage</span> ${esc(model.package)} <span class="faint">(CreatePackage.psm1)</span> → <span class="k">MergePackage</span> <span class="faint">(BaseMetadataDeployablePackage.zip)</span>`);
           lines.push(`<span class="k">ModelUtil.exe</span> -convertToUnifiedPackage`);
@@ -726,6 +803,7 @@
     d.packagePath = pref.packagePath || d.packagePath;
     d.packageInfo = null;
     d.incrementalCompile = pref.incrementalCompile !== false;
+    d.buildFirst = pref.buildFirst !== false;
     defaultSource(model);
   }
 
@@ -748,7 +826,7 @@
 
   function draftPayload() {
     const d = S.draft;
-    return { model: d.model || null, source: d.source, packagePath: d.packagePath || null, mode: d.mode, dbSync: d.dbSync, targets: d.targets.slice(), stopOnFailure: d.stopOnFailure, incrementalCompile: d.incrementalCompile };
+    return { model: d.model || null, source: d.source, packagePath: d.packagePath || null, mode: d.mode, dbSync: d.dbSync, targets: d.targets.slice(), stopOnFailure: d.stopOnFailure, incrementalCompile: d.incrementalCompile, buildFirst: d.buildFirst !== false };
   }
 
   function requestReadiness() {
@@ -983,6 +1061,8 @@
     items.push({ g: 'General', t: 'Go to Workspace', i: 'grid', run: () => setView('workspace') });
     items.push({ g: 'General', t: 'Go to Deploy', i: 'rocket', run: () => setView('deploy') });
     items.push({ g: 'General', t: 'Go to Activity', i: 'activity', run: () => setView('activity') });
+    items.push({ g: 'General', t: 'Go to Models on this machine', i: 'package', run: () => setView('models') });
+    items.push({ g: 'Models', t: 'Import model…', i: 'package', run: () => post('modelImportPick') });
     items.push({ g: 'General', t: 'Rescan models', i: 'refresh', run: () => post('rescan') });
     items.push({ g: 'General', t: 'Settings', i: 'settings', run: () => settingsSheet() });
     return items;
@@ -1072,6 +1152,15 @@
     'add-env': () => envForm(),
     'settings': () => settingsSheet(),
     'install-pac': () => installSheet(),
+    'model-export': (el) => post('modelExport', { model: el.dataset.model }),
+    'model-import': () => post('modelImportPick'),
+    'model-delete': (el) => deleteSheet(el.dataset.model),
+    'model-delete-go': (el) => { const v = ($('#m-confirm') || {}).value || ''; closeModal(); post('modelDelete', { model: el.dataset.model, confirm: v.trim() }); },
+    'model-import-go': (el) => { const v = ($('#m-confirm') || {}).value || ''; closeModal(); post('modelImport', { replace: el.dataset.replace === 'true', confirm: v.trim() }); },
+    'model-reveal': () => post('modelReveal'),
+    'rescan': () => post('rescan'),
+    'model-op-dismiss': () => { S.modelOp = null; render(); },
+    'toggle-build-first': () => { S.draft.buildFirst = !S.draft.buildFirst; S.draftTouched = true; changed(); },
     'install-pac-accept': () => { closeModal(); S.installingPac = true; S.pacInstall = { state: 'running' }; render(); post('installPac', { acceptLicense: true }); },
     'show-readiness': () => { setView('deploy'); const c = $('#readiness-card'); if (c) c.scrollIntoView({ behavior: 'smooth', block: 'center' }); },
     'group': (el) => { S.group = el.dataset.group; renderWorkspace(); },
@@ -1240,6 +1329,17 @@
       render();
     },
     history(m) { S.history = m.records || []; render(); },
+    modelOp(m) {
+      if (m.state === 'running' && (!S.modelOp || S.modelOp.state !== 'running' || S.modelOp.model !== m.model)) S.modelOp = { op: m.op, model: m.model, lines: [], state: 'running' };
+      if (!S.modelOp) S.modelOp = { op: m.op, model: m.model, lines: [] };
+      S.modelOp.state = m.state;
+      if (m.state === 'running' && m.line) S.modelOp.lines.push(m.line);
+      if (m.state === 'failed') S.modelOp.error = m.line;
+      if (m.result) S.modelOp.result = m.result;
+      if (m.state !== 'running') toast(m.state === 'done' ? 'ok' : 'error', S.modelOp.op + ' ' + (m.state === 'done' ? 'finished' : 'failed'), m.state === 'done' ? m.model : m.line);
+      if (S.view !== 'models') setView('models'); else render();
+    },
+    modelImportPreview(m) { importSheet(m); },
     pacInstall(m) {
       S.pacInstall = { state: m.state, line: m.line || (m.state === 'running' ? S.pacInstall.line : null) };
       S.installingPac = m.state === 'running';
