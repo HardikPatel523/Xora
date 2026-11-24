@@ -47,8 +47,13 @@ if (-not $Token -and (Test-Path $tokenFile)) {
     $saved = $true
 }
 if (-not $Token) {
-    $secure = Read-Host 'Marketplace personal access token (scope: Marketplace > Manage). It is saved encrypted for your Windows account' -AsSecureString
-    $Token = [System.Net.NetworkCredential]::new('', $secure).Password
+    # Read from the clipboard: pasting into a hidden console prompt is easy to get wrong (Ctrl+V types one character).
+    Write-Host 'Copy your Marketplace token (scope Marketplace > Manage) so it is on the clipboard, then press Enter here.'
+    [void](Read-Host)
+    $Token = (Get-Clipboard -Raw).Trim()
+    if ($Token.Length -lt 40 -or $Token -match '\s') { throw "The clipboard does not hold a token (it has $($Token.Length) characters). Copy the token and run Publish.cmd again." }
+    Write-Host "Token read from the clipboard ($($Token.Length) characters)."
+    $secure = ConvertTo-SecureString $Token -AsPlainText -Force
     $newToken = $secure
 }
 
