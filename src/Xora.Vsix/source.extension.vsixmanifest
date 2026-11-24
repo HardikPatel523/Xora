@@ -4,15 +4,17 @@
   different extension, so upgrades would stop working.
     Id:        Xora.XppDeveloperIntelligence.00d1acd9-cd1d-409c-8f2f-b402bc12334f
     Publisher: display name of the Visual Studio Marketplace publisher HardikPatel523 (Hardik Patel).
-  Identity/@Version must be numeric (System.Version); the product version is 0.11.5-preview.
+  Identity/@Version must be numeric (System.Version); the product version is 0.11.7-preview.
 -->
 <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011" xmlns:d="http://schemas.microsoft.com/developer/vsx-schema-design/2011">
   <Metadata>
-    <Identity Id="Xora.XppDeveloperIntelligence.00d1acd9-cd1d-409c-8f2f-b402bc12334f" Version="0.11.5" Language="en-US" Publisher="Hardik Patel" />
+    <Identity Id="Xora.XppDeveloperIntelligence.00d1acd9-cd1d-409c-8f2f-b402bc12334f" Version="0.11.7" Language="en-US" Publisher="Hardik Patel" />
     <DisplayName>Xora — X++ Developer Intelligence</DisplayName>
     <!-- Marketplace limits (checked by build.ps1): Description <= 200 characters (the listing cuts it there; the
          long text is docs/marketplace/overview.md), at most 10 Tags, DisplayName <= 100 characters. -->
     <Description xml:space="preserve">X++ developer intelligence for Dynamics 365 Finance &amp; Operations: change impact, code flow, relations, Git history, Performance Lens, model dependencies and UDE deployment, in Visual Studio.</Description>
+    <MoreInfo>https://github.com/HardikPatel523/Xora</MoreInfo>
+    <ReleaseNotes>release-notes.txt</ReleaseNotes>
     <Icon>Resources\XoraIcon.png</Icon>
     <PreviewImage>Resources\XoraIcon.png</PreviewImage>
     <Tags>X++, Dynamics 365, D365FO, Finance and Operations, Supply Chain Management, impact analysis, code navigation, performance, model dependencies, UDE</Tags>

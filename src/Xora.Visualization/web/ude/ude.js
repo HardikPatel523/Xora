@@ -381,7 +381,7 @@
         <div class="segmented" role="group">
           <button data-action="source" data-value="installed" aria-pressed="${d.source === 'installed'}" ${canInstalled ? '' : `disabled title="${esc(inst ? inst.problem : 'This model is not installed on this machine')}"`}>${icon('grid', 'sm')}Installed model</button>
           <button data-action="source" data-value="package" aria-pressed="${d.source === 'package'}">${icon('package', 'sm')}Existing package</button>
-          <button data-action="source" data-value="compile" aria-pressed="${d.source === 'compile'}" ${canCompile ? '' : 'disabled'} title="${canCompile ? 'Compile with pac package compile, then deploy' : 'Needs an X++ solution folder (.erp/xpp.json) that lists this model'}">${icon('play', 'sm')}Compile &amp; deploy</button>
+          ${canCompile ? `<button data-action="source" data-value="compile" aria-pressed="${d.source === 'compile'}" title="Compile with pac package compile (X++ solution folder), then deploy">${icon('play', 'sm')}Compile &amp; deploy</button>` : ''}
         </div>
         ${d.source === 'installed' && canInstalled ? `
           ${inst.canBuild || model.inSolution

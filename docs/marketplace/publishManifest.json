@@ -18,6 +18,10 @@
     { "pathOnDisk": "screenshots/05-performance-lens-form-finding.png", "targetPath": "screenshots/05-performance-lens-form-finding.png" },
     { "pathOnDisk": "screenshots/06-trace-import.png", "targetPath": "screenshots/06-trace-import.png" },
     { "pathOnDisk": "screenshots/07-model-dependencies.png", "targetPath": "screenshots/07-model-dependencies.png" },
-    { "pathOnDisk": "screenshots/08-model-dependencies-transitive.png", "targetPath": "screenshots/08-model-dependencies-transitive.png" }
+    { "pathOnDisk": "screenshots/08-model-dependencies-transitive.png", "targetPath": "screenshots/08-model-dependencies-transitive.png" },
+    { "pathOnDisk": "screenshots/09-ude-manager-workspace.png", "targetPath": "screenshots/09-ude-manager-workspace.png" },
+    { "pathOnDisk": "screenshots/10-ude-manager-deploy-installed-model.png", "targetPath": "screenshots/10-ude-manager-deploy-installed-model.png" },
+    { "pathOnDisk": "screenshots/11-ude-manager-activity.png", "targetPath": "screenshots/11-ude-manager-activity.png" },
+    { "pathOnDisk": "screenshots/12-model-management.png", "targetPath": "screenshots/12-model-management.png" }
   ]
 }

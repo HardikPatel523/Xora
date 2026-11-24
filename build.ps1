@@ -95,6 +95,12 @@ if ($Configuration -eq 'Release' -and -not $NoDownloadsCopy -and (Test-Path $vsi
         $assets = (Get-Content (Join-Path $market 'publishManifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json).assetFiles
         $missing = @($assets | Where-Object { -not (Test-Path (Join-Path $bundle $_.pathOnDisk)) } | ForEach-Object { $_.pathOnDisk })
         if ($missing) { throw "publishManifest.json lists missing screenshots: $($missing -join ', ')" }
-        Write-Host "Marketplace bundle: $bundle (publish with publish-marketplace.ps1)"
+        # Every overview image must be published as an asset, or the listing shows a broken image.
+        $images = [regex]::Matches((Get-Content (Join-Path $market 'overview.md') -Raw -Encoding UTF8), '!\[[^\]]*\]\(([^)]+)\)') | ForEach-Object { $_.Groups[1].Value }
+        $unlisted = @($images | Where-Object { $assets.targetPath -notcontains $_ })
+        if ($unlisted) { throw "overview.md shows images that publishManifest.json does not publish: $($unlisted -join ', ')" }
+        # Double-click to publish (asks for the Marketplace token the first time only).
+        Set-Content (Join-Path $bundle 'Publish.cmd') -Encoding ASCII -Value "@echo off`r`npowershell.exe -NoProfile -ExecutionPolicy Bypass -File `"%~dp0publish-marketplace.ps1`" %*`r`necho.`r`npause"
+        Write-Host "Marketplace bundle: $bundle (double-click Publish.cmd)"
     }
 }

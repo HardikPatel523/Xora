@@ -97,7 +97,9 @@ Xora.Diagnostics navigate /Tables/CustTable/Methods/insert
   - `publishManifest.json` sets the categories, price, Q&A and repository, and lists every screenshot under `assetFiles`.
   - The short description and tags come from `source.extension.vsixmanifest`, limited to 200 characters and 10 tags (the listing cuts the description at 200). `build.ps1` checks both before building.
 - A Release build stages `%USERPROFILE%\Downloads\Xora-Marketplace` from these files plus the VSIX. It fails if a listed screenshot is missing.
-- Publish by running `Downloads\Xora-Marketplace\publish-marketplace.ps1`. It uses VsixPublisher with a Marketplace (Manage) personal access token, read from the prompt or `VSMARKETPLACE_PAT`, and uploads the whole listing.
+- Publish by double-clicking `Downloads\Xora-Marketplace\Publish.cmd`, which runs `publish-marketplace.ps1`. That script uses VsixPublisher with a Marketplace (Manage) personal access token, and uploads the VSIX, overview and screenshots together. A Visual Studio extension's listing cannot be carried inside the VSIX: the Marketplace takes it only from the web form or from VsixPublisher.
+- The token is asked for once, then kept encrypted for the Windows account (DPAPI) in `%LOCALAPPDATA%\Xora\marketplace-token.xml`. `-ForgetToken` deletes it, and `VSMARKETPLACE_PAT` overrides it.
+- Screenshots `09`–`12` come from the real pages rendered with sample data (see `docs/marketplace/screenshots/README.md`). The build fails if `overview.md` shows an image that `publishManifest.json` does not publish.
 - When a feature changes, update `overview.md` and the screenshots in the same change.
 
 ## Encoding

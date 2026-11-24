@@ -4,19 +4,30 @@
 .DESCRIPTION
   VsixPublisher uploads the VSIX together with publishManifest.json: the overview (overview.md), the screenshots it
   references, categories, price, Q&A and repository link. Nothing on the listing has to be filled in by hand.
-  Run it from the staged bundle (Downloads\Xora-Marketplace, created by a Release build) or from docs\marketplace
-  with -Vsix. A personal access token with the Marketplace (Manage) scope is read from -Token, then from
-  $env:VSMARKETPLACE_PAT, and is otherwise asked for. It is never written to disk.
+  (A Visual Studio extension's listing page cannot be carried inside the VSIX itself; the Marketplace takes it only
+  from its web form or from VsixPublisher, which this script runs.)
+  Double-click Publish.cmd in the bundle (Downloads\Xora-Marketplace, created by every Release build), or run this
+  script with -Vsix. The personal access token (scope Marketplace > Manage) is asked for the first time only: it is
+  then kept encrypted for your Windows account (DPAPI) in %LOCALAPPDATA%\Xora\marketplace-token.xml. -Token or
+  $env:VSMARKETPLACE_PAT override it; -ForgetToken deletes it.
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\Downloads\Xora-Marketplace\publish-marketplace.ps1"
+  Double-click "%USERPROFILE%\Downloads\Xora-Marketplace\Publish.cmd"
 #>
 param(
     [string] $Vsix,
-    [string] $Token
+    [string] $Token,
+    [switch] $ForgetToken
 )
 
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
+$tokenFile = Join-Path $env:LOCALAPPDATA 'Xora\marketplace-token.xml'
+if ($ForgetToken) {
+    Remove-Item $tokenFile -ErrorAction SilentlyContinue
+    Write-Host 'The saved Marketplace token was deleted.'
+    return
+}
+
 if (-not $Vsix) { $Vsix = Join-Path $here 'Xora.vsix' }
 $manifest = Join-Path $here 'publishManifest.json'
 foreach ($f in $Vsix, $manifest, (Join-Path $here 'overview.md')) {
@@ -28,13 +39,24 @@ $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.
 $publisher = if ($vs) { Join-Path $vs 'VSSDK\VisualStudioIntegration\Tools\Bin\VsixPublisher.exe' }
 if (-not $publisher -or -not (Test-Path $publisher)) { throw "VsixPublisher.exe not found (needs the 'Visual Studio extension development' workload)." }
 
+$saved = $false
 if (-not $Token) { $Token = $env:VSMARKETPLACE_PAT }
-if (-not $Token) {
-    $secure = Read-Host 'Marketplace personal access token (scope: Marketplace > Manage)' -AsSecureString
+if (-not $Token -and (Test-Path $tokenFile)) {
+    $secure = Import-Clixml $tokenFile
     $Token = [System.Net.NetworkCredential]::new('', $secure).Password
+    $saved = $true
+}
+if (-not $Token) {
+    $secure = Read-Host 'Marketplace personal access token (scope: Marketplace > Manage). It is saved encrypted for your Windows account' -AsSecureString
+    $Token = [System.Net.NetworkCredential]::new('', $secure).Password
+    New-Item -ItemType Directory (Split-Path $tokenFile) -Force | Out-Null
+    $secure | Export-Clixml $tokenFile
 }
 
-Write-Host "Publishing $Vsix"
+Write-Host "Publishing $Vsix with its overview and $(@((Get-Content $manifest -Raw | ConvertFrom-Json).assetFiles).Count) screenshots"
 & $publisher publish -payload $Vsix -publishManifest $manifest -personalAccessToken $Token
-if ($LASTEXITCODE -ne 0) { throw "VsixPublisher failed ($LASTEXITCODE)." }
+if ($LASTEXITCODE -ne 0) {
+    if ($saved) { Write-Host 'If the saved token expired, run this script with -ForgetToken and publish again.' }
+    throw "VsixPublisher failed ($LASTEXITCODE)."
+}
 Write-Host 'Published. The listing can take a few minutes to update: https://marketplace.visualstudio.com/manage/publishers/HardikPatel523'

@@ -72,6 +72,11 @@
     <Content Include="Resources\XoraIcon.png">
       <IncludeInVSIX>true</IncludeInVSIX>
     </Content>
+    <!-- Release notes shown by Visual Studio's Extension Manager (vsixmanifest ReleaseNotes). -->
+    <Content Include="..\..\docs\marketplace\release-notes.txt">
+      <Link>release-notes.txt</Link>
+      <IncludeInVSIX>true</IncludeInVSIX>
+    </Content>
     <Content Include="..\..\THIRD-PARTY-NOTICES.txt">
       <Link>THIRD-PARTY-NOTICES.txt</Link>
       <IncludeInVSIX>true</IncludeInVSIX>

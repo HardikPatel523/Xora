@@ -53,8 +53,16 @@ Select a model or package and see what it depends on and what depends on it, dir
 ### UDE Manager (preview)
 A dedicated window (*Extensions › Xora › UDE Manager*) for your Unified Developer Environments. Register several UDEs, each signed in with its own Microsoft account and tenant through the Power Platform CLI. Deploy a model package to one or more of them: full or incremental, with or without database synchronization. On a classic development VM, deploy the latest build of an installed model directly: Xora builds it with Microsoft's model build (no earlier build needed), packages it with Microsoft's own tools and converts it to a unified package.
 
+![UDE Manager: environments, each with its own account and tenant](screenshots/09-ude-manager-workspace.png)
+
+![Deploy an installed model: built first, packaged once, deployed to two UDEs](screenshots/10-ude-manager-deploy-installed-model.png)
+
+![Deployment activity with per-environment results](screenshots/11-ude-manager-activity.png)
+
 ### Model Management
 Export, import, replace and delete the models of a development VM with Microsoft's ModelUtil, in their own window. Xora takes a backup before anything is removed, checks every result against the metadata store, and lists Visual Studio's Refresh models and Build models as next steps. Before each deployment, Xora checks that the target's tenant and account are still the ones you registered. Progress shows only the stages the CLI reports. A deployment counts as succeeded only when the service confirms it. Every run is kept in a searchable history with its log. For team or CI deployments, UDE Manager can queue your Azure DevOps pipeline instead.
+
+![Model Management: replace a model with a backup first](screenshots/12-model-management.png)
 
 ## Getting started
 

@@ -1,0 +1,22 @@
+Xora — X++ Developer Intelligence (preview)
+
+0.11.7
+- Marketplace listing: screenshots of UDE Manager and Model Management; release notes in the VSIX.
+- UDE Manager: "Compile & deploy" is shown only for models in an X++ solution folder.
+
+0.11.5 – 0.11.6
+- UDE Manager always builds an installed model before deploying it, with Microsoft's model build
+  (X++ compiler, labels, reports, best practices). No earlier build or open project is needed.
+- New window: Extensions › Xora › Model Management. Export, import, replace and delete models of this
+  machine with Microsoft's ModelUtil, with a backup first and typed confirmation.
+
+0.11.1 – 0.11.4
+- Deploy a model installed on a development VM to one or more UDEs: packaged with Microsoft's tools,
+  converted to a unified package and deployed with Package Deployer.
+- One-click install of the Windows build of Power Platform CLI (per user, no administrator rights).
+
+0.11.0
+- UDE Manager: several Unified Developer Environments, each signed in with its own account and tenant;
+  deployment with real progress, tenant checks and history.
+
+Full overview: https://marketplace.visualstudio.com/publishers/HardikPatel523

@@ -33,7 +33,7 @@ namespace Xora.Vsix
         public const string UdeToolWindowString = "6f0b8a52-3c41-4d7e-9a9e-2b8f1c7d5e13";
         public const string ModelToolWindowString = "3d2c9e61-8a4b-4f0e-b7d1-5c6a9e2f4b87";
 
-        public const string Version = "0.11.5-preview";
+        public const string Version = "0.11.7-preview";
     }
 
     [PackageRegistration(UseManagedResourcesOnly = true, AllowsBackgroundLoading = true)]
