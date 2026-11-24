@@ -5,10 +5,10 @@
     <Company>Xora</Company>
     <Product>Xora — X++ Developer Intelligence</Product>
     <Copyright>Copyright © Xora 2026</Copyright>
-    <Version>0.11.7</Version>
-    <AssemblyVersion>0.11.7.0</AssemblyVersion>
-    <FileVersion>0.11.7.0</FileVersion>
-    <InformationalVersion>0.11.7-preview</InformationalVersion>
+    <Version>0.11.8</Version>
+    <AssemblyVersion>0.11.8.0</AssemblyVersion>
+    <FileVersion>0.11.8.0</FileVersion>
+    <InformationalVersion>0.11.8-preview</InformationalVersion>
     <Deterministic>true</Deterministic>
     <!-- Published binaries must not carry the build machine's paths (PDB path in the DLL, source paths in the PDB). -->
     <PathMap>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)'))=/_/</PathMap>

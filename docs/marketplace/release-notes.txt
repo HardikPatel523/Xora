@@ -1,5 +1,8 @@
 Xora — X++ Developer Intelligence (preview)
 
+0.11.8
+- Marketplace listing: full overview and screenshots of UDE Manager and Model Management.
+
 0.11.7
 - Marketplace listing: screenshots of UDE Manager and Model Management; release notes in the VSIX.
 - UDE Manager: "Compile & deploy" is shown only for models in an X++ solution folder.
