@@ -11,13 +11,13 @@
     <Identity Id="Xora.XppDeveloperIntelligence.00d1acd9-cd1d-409c-8f2f-b402bc12334f" Version="0.11.8" Language="en-US" Publisher="Hardik Patel" />
     <DisplayName>Xora — X++ Developer Intelligence</DisplayName>
     <!-- Marketplace limits (checked by build.ps1): Description <= 200 characters (the listing cuts it there; the
-         long text is docs/marketplace/overview.md), at most 10 Tags, DisplayName <= 100 characters. -->
+         long text is docs/marketplace/overview.md), at most 10 Tags separated by ';' (VsixPublisher reads one tag per ';', max 50 characters each), DisplayName <= 100 characters. -->
     <Description xml:space="preserve">X++ developer intelligence for Dynamics 365 Finance &amp; Operations: change impact, code flow, relations, Git history, Performance Lens, model dependencies and UDE deployment, in Visual Studio.</Description>
     <MoreInfo>https://github.com/HardikPatel523/Xora</MoreInfo>
     <ReleaseNotes>release-notes.txt</ReleaseNotes>
     <Icon>Resources\XoraIcon.png</Icon>
     <PreviewImage>Resources\XoraIcon.png</PreviewImage>
-    <Tags>X++, Dynamics 365, D365FO, Finance and Operations, Supply Chain Management, impact analysis, code navigation, performance, model dependencies, UDE</Tags>
+    <Tags>X++;Dynamics 365;D365FO;Finance and Operations;Supply Chain Management;impact analysis;code navigation;performance;model dependencies;UDE</Tags>
     <Preview>true</Preview>
   </Metadata>
   <Installation>

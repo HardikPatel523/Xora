@@ -35,10 +35,12 @@ foreach ($name in 'VisualStudioVersion', 'VSINSTALLDIR', 'VSCMD_VER', 'DevEnvDir
 $meta = $vsixManifest.PackageManifest.Metadata
 $description = $meta.Description.'#text'
 if (-not $description) { $description = [string] $meta.Description }
-$tags = @(([string] $meta.Tags).Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+$tags = @(([string] $meta.Tags).Split(';') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 $limits = @()
 if ($description.Length -gt 200) { $limits += "Description is $($description.Length) characters (Marketplace shows 200)" }
 if ($tags.Count -gt 10) { $limits += "$($tags.Count) tags (max 10)" }
+if (([string] $meta.Tags).Contains(',')) { $limits += 'Tags must be separated by '';'', not '','' (VsixPublisher reads a comma list as one tag)' }
+$long = @($tags | Where-Object { $_.Length -gt 50 }); if ($long) { $limits += 'tags longer than 50 characters: ' + ($long -join ', ') }
 if (([string] $meta.DisplayName).Length -gt 100) { $limits += "DisplayName is over 100 characters" }
 if ($limits) { throw "source.extension.vsixmanifest exceeds Marketplace limits: $($limits -join '; ')" }
 Write-Host "Marketplace metadata OK: description $($description.Length)/200, $($tags.Count)/10 tags"
@@ -86,8 +88,9 @@ if ($Configuration -eq 'Release' -and -not $NoDownloadsCopy -and (Test-Path $vsi
         # Marketplace bundle: VSIX + publishManifest.json + overview.md + screenshots + publish script, so one
         # run of publish-marketplace.ps1 publishes the whole listing. Rebuilt from scratch every time.
         $bundle = Join-Path $downloads 'Xora-Marketplace'
-        if (Test-Path $bundle) { Remove-Item $bundle -Recurse -Force }
-        New-Item -ItemType Directory $bundle | Out-Null
+        # Emptied rather than deleted: a Publish window still open in the folder would block deleting the folder itself.
+        New-Item -ItemType Directory $bundle -Force | Out-Null
+        Get-ChildItem $bundle -Force | Remove-Item -Recurse -Force
         $market = Join-Path $PSScriptRoot 'docs\marketplace'
         Copy-Item $vsix, (Join-Path $market 'publishManifest.json'), (Join-Path $market 'overview.md'), (Join-Path $PSScriptRoot 'tools\publish-marketplace.ps1') $bundle
         New-Item -ItemType Directory (Join-Path $bundle 'screenshots') | Out-Null
