@@ -49,15 +49,15 @@ if (-not $Token -and (Test-Path $tokenFile)) {
 if (-not $Token) {
     $secure = Read-Host 'Marketplace personal access token (scope: Marketplace > Manage). It is saved encrypted for your Windows account' -AsSecureString
     $Token = [System.Net.NetworkCredential]::new('', $secure).Password
-    New-Item -ItemType Directory (Split-Path $tokenFile) -Force | Out-Null
-    $secure | Export-Clixml $tokenFile
+    $newToken = $secure
 }
 
 Write-Host "Publishing $Vsix with its overview and $(@((Get-Content $manifest -Raw | ConvertFrom-Json).assetFiles).Count) screenshots"
 Push-Location $here   # overview.md and screenshots\ are relative to the manifest
 try { & $publisher publish -payload (Resolve-Path $Vsix).Path -publishManifest $manifest -personalAccessToken $Token } finally { Pop-Location }
 if ($LASTEXITCODE -ne 0) {
-    if ($saved) { Write-Host 'If the saved token expired, run this script with -ForgetToken and publish again.' }
+    if ($saved) { Write-Host 'The saved token was rejected; it has been deleted. Run Publish.cmd again and enter a new token.'; Remove-Item $tokenFile -ErrorAction SilentlyContinue }
     throw "VsixPublisher failed ($LASTEXITCODE)."
 }
+if ($newToken) { New-Item -ItemType Directory (Split-Path $tokenFile) -Force | Out-Null; $newToken | Export-Clixml $tokenFile }   # saved only after a successful publish
 Write-Host 'Published. The listing can take a few minutes to update: https://marketplace.visualstudio.com/manage/publishers/HardikPatel523'
