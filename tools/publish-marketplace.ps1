@@ -54,7 +54,8 @@ if (-not $Token) {
 }
 
 Write-Host "Publishing $Vsix with its overview and $(@((Get-Content $manifest -Raw | ConvertFrom-Json).assetFiles).Count) screenshots"
-& $publisher publish -payload $Vsix -publishManifest $manifest -personalAccessToken $Token
+Push-Location $here   # overview.md and screenshots\ are relative to the manifest
+try { & $publisher publish -payload (Resolve-Path $Vsix).Path -publishManifest $manifest -personalAccessToken $Token } finally { Pop-Location }
 if ($LASTEXITCODE -ne 0) {
     if ($saved) { Write-Host 'If the saved token expired, run this script with -ForgetToken and publish again.' }
     throw "VsixPublisher failed ($LASTEXITCODE)."

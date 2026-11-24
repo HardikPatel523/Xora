@@ -1,0 +1,90 @@
+# Builds Xora, runs the tests and publishes the complete Visual Studio Marketplace listing: the VSIX, the overview
+# (docs/marketplace/overview.md) and every screenshot listed in docs/marketplace/publishManifest.json.
+#
+# It publishes only when the extension version in source.extension.vsixmanifest changed (or when started by hand),
+# so ordinary commits only build and test. Screenshots 09-12 (UDE Manager, Model Management) are rendered fresh from
+# the real pages with sample data; 01-08 (the main Xora window) come from the repository.
+#
+# One-time setup: repository Settings › Secrets and variables › Actions › New repository secret
+#   Name: VS_MARKETPLACE_PAT   Value: an Azure DevOps personal access token with the scope Marketplace › Manage.
+# Without it the workflow still builds, tests and keeps the VSIX as a download, but does not publish.
+name: Marketplace
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish this version to the Marketplace
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: marketplace
+  cancel-in-progress: false
+
+jobs:
+  build-and-publish:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Version and whether to publish
+        id: version
+        shell: pwsh
+        run: |
+          function VersionOf([string] $xml) { ([regex]::Match($xml, '<Identity[^>]*\sVersion="([^"]+)"')).Groups[1].Value }
+          $current = VersionOf (Get-Content src/Xora.Vsix/source.extension.vsixmanifest -Raw)
+          $previous = ''
+          $before = '${{ github.event.before }}'
+          if ($before -and $before -notmatch '^0+$') {
+            $old = git show "${before}:src/Xora.Vsix/source.extension.vsixmanifest" 2>$null
+            if ($LASTEXITCODE -eq 0) { $previous = VersionOf ($old -join "`n") }
+          }
+          $publish = if ('${{ github.event_name }}' -eq 'workflow_dispatch') { '${{ inputs.publish }}' -eq 'true' } else { $current -ne $previous }
+          "Version $current (previous $previous); publish: $publish"
+          "version=$current" >> $env:GITHUB_OUTPUT
+          "publish=$($publish.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+
+      - name: Render screenshots 09-12 (sample data)
+        shell: pwsh
+        run: ./tools/marketplace/render-screenshots.ps1
+
+      - name: Build and test
+        shell: pwsh
+        run: ./build.ps1 -Configuration Release -Test -NoDownloadsCopy
+
+      - name: Keep the VSIX as a download
+        uses: actions/upload-artifact@v4
+        with:
+          name: Xora-${{ steps.version.outputs.version }}
+          path: |
+            src/Xora.Vsix/bin/Release/Xora.vsix
+            docs/marketplace/overview.md
+            docs/marketplace/screenshots/*.png
+
+      - name: Publish to the Visual Studio Marketplace
+        if: steps.version.outputs.publish == 'true'
+        shell: pwsh
+        env:
+          VS_MARKETPLACE_PAT: ${{ secrets.VS_MARKETPLACE_PAT }}
+        run: |
+          if (-not $env:VS_MARKETPLACE_PAT) {
+            "::warning::The repository secret VS_MARKETPLACE_PAT is not set, so version ${{ steps.version.outputs.version }} was built but not published."
+            exit 0
+          }
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VSSDK -property installationPath | Select-Object -First 1
+          $publisher = Join-Path $vs 'VSSDK\VisualStudioIntegration\Tools\Bin\VsixPublisher.exe'
+          if (-not (Test-Path $publisher)) { throw "VsixPublisher.exe not found under $vs" }
+          $vsix = (Resolve-Path src/Xora.Vsix/bin/Release/Xora.vsix).Path
+          Set-Location docs/marketplace   # overview.md and screenshots/ are relative to the manifest
+          & $publisher publish -payload $vsix -publishManifest publishManifest.json -personalAccessToken $env:VS_MARKETPLACE_PAT
+          if ($LASTEXITCODE -ne 0) { throw "VsixPublisher failed ($LASTEXITCODE)." }
+          "Published Xora ${{ steps.version.outputs.version }} with its overview and screenshots."

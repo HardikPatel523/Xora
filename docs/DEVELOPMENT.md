@@ -101,6 +101,7 @@ Xora.Diagnostics navigate /Tables/CustTable/Methods/insert
 - The token is asked for once, then kept encrypted for the Windows account (DPAPI) in `%LOCALAPPDATA%\Xora\marketplace-token.xml`. `-ForgetToken` deletes it, and `VSMARKETPLACE_PAT` overrides it.
 - Screenshots `09`–`12` come from the real pages rendered with sample data (see `docs/marketplace/screenshots/README.md`). The build fails if `overview.md` shows an image that `publishManifest.json` does not publish.
 - When a feature changes, update `overview.md` and the screenshots in the same change.
+- **Automatic publishing:** `.github/workflows/marketplace.yml` builds and tests every push to `main`. When the version in `source.extension.vsixmanifest` changed (or on *Run workflow*), it publishes the VSIX, `overview.md` and every screenshot in `publishManifest.json` with VsixPublisher. It needs the repository secret `VS_MARKETPLACE_PAT` (scope Marketplace › Manage), and without it the workflow only builds. It renders screenshots `09`–`12` fresh with `tools/marketplace/render-screenshots.ps1` (the real pages with sample data). Screenshots `01`–`08` need Visual Studio with the F&O tools and are retaken by hand on the dev VM.
 
 ## Encoding
 
