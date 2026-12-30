@@ -149,18 +149,38 @@ namespace Xora.Ude.Packaging
             var script = Path.Combine(work, "xora-package.ps1");
             File.WriteAllText(script, Script, new UTF8Encoding(true));
 
+            // Microsoft's packaging expects a build drop. The installed package folder of a development VM is also a
+            // workspace (.git, .claude, Visual Studio solutions under Projects), and New-XppRuntimePackage zips every
+            // folder that is not a model: the package would carry source control and project files to the environment,
+            // and ModelUtil fails on their long paths when it unpacks it under %TEMP%.
+            var drop = Path.Combine(work, "drop", package);
+            var left = RuntimeDrop.Stage(Path.Combine(packagesRoot, package), drop);
+            if (left.Count > 0)
+            {
+                onLine?.Invoke("Not runtime content, left out of the package: " + string.Join(", ", left));
+            }
+
             onStep?.Invoke("Creating the runtime and deployable package (CreatePackage.psm1)");
             var powershell = Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe");
-            var first = await runner.RunAsync(
-                new ProcessRequest
-                {
-                    FileName = powershell,
-                    Arguments = new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, "-PackagesRoot", packagesRoot, "-Package", package, "-RuntimeDir", runtime, "-Output", lcs },
-                    WorkingDirectory = work,
-                    Timeout = TimeSpan.FromMinutes(30),
-                },
-                onLine,
-                cancellationToken).ConfigureAwait(false);
+            ProcessResult first;
+            try
+            {
+                first = await runner.RunAsync(
+                    new ProcessRequest
+                    {
+                        FileName = powershell,
+                        Arguments = new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, "-PackagesRoot", packagesRoot, "-Package", package, "-PackageDrop", drop, "-RuntimeDir", runtime, "-Output", lcs },
+                        WorkingDirectory = work,
+                        Timeout = TimeSpan.FromMinutes(30),
+                    },
+                    onLine,
+                    cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                RuntimeDrop.Remove(Path.Combine(work, "drop"));
+            }
+
             if (first.TimedOut || first.ExitCode != 0 || !File.Exists(lcs))
             {
                 throw new PackagingException("Creating the deployable package failed" + (first.TimedOut ? " (timed out)." : ": " + LastLine(first)));
@@ -183,7 +203,9 @@ namespace Xora.Ude.Packaging
                 var text = string.Join("\n", second.Lines);
                 var hint = text.IndexOf("already exists", StringComparison.OrdinalIgnoreCase) >= 0
                     ? " The package holds more than one version of a model (Microsoft FAQ); rebuild the model and try again."
-                    : string.Empty;
+                    : LongPathIn(second.Lines) is string longPath
+                        ? " The path is " + longPath.Length + " characters, over the Windows limit of 260: shorten the file or folder names in the package (ModelUtil unpacks it under %TEMP%)."
+                        : string.Empty;
                 throw new PackagingException("Converting to a unified package failed" + (second.TimedOut ? " (timed out)." : ": " + LastLine(second)) + hint);
             }
 
@@ -195,6 +217,14 @@ namespace Xora.Ude.Packaging
 
             return template;
         }
+
+        /// <summary>A path of 248 characters or more in a "could not find a part of the path" error. Public for tests.</summary>
+        public static string LongPathIn(IEnumerable<string> lines) =>
+            (lines ?? Enumerable.Empty<string>())
+                .Select(l => System.Text.RegularExpressions.Regex.Match(l ?? string.Empty, @"(?:part of the path|PathTooLong\w*:?|path)\s*'([^']+)'", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                .Where(m => m.Success && m.Groups[1].Value.Length >= 248)
+                .Select(m => m.Groups[1].Value)
+                .FirstOrDefault();
 
         private static string LastLine(ProcessResult result) =>
             result.Lines.LastOrDefault(l => !string.IsNullOrWhiteSpace(l))?.Trim() ?? "exit code " + result.ExitCode;
@@ -256,14 +286,14 @@ namespace Xora.Ude.Packaging
         /// The packaging script: Microsoft's calls from <c>C:\DynamicsSDK\GeneratePackage.ps1</c> for one package,
         /// with the kernel version from <c>AOSKernel.dll</c> as that script does. Windows PowerShell 5.1.
         /// </summary>
-        public const string Script = @"param([string]$PackagesRoot, [string]$Package, [string]$RuntimeDir, [string]$Output)
+        public const string Script = @"param([string]$PackagesRoot, [string]$Package, [string]$PackageDrop, [string]$RuntimeDir, [string]$Output)
 $ErrorActionPreference = 'Stop'
 $bin = Join-Path $PackagesRoot 'Bin'
 $kernel = Join-Path $bin 'AOSKernel.dll'
 $version = if (Test-Path $kernel) { (Get-Item $kernel).VersionInfo.FileVersion } else { '7.0.0.0' }
 Write-Output ""Xora: packaging $Package (platform $version) from $PackagesRoot""
 Import-Module (Join-Path $bin 'CreatePackage.psm1') -Function New-XppRuntimePackage
-$runtime = New-XppRuntimePackage -packageName $Package -packageDrop (Join-Path $PackagesRoot $Package) -outputDir $RuntimeDir -metadataDir $PackagesRoot -packageVersion $version -binDir $bin -enforceVersionCheck $true
+$runtime = New-XppRuntimePackage -packageName $Package -packageDrop $PackageDrop -outputDir $RuntimeDir -metadataDir $PackagesRoot -packageVersion $version -binDir $bin -enforceVersionCheck $true
 if (-not $runtime -or -not (Test-Path $runtime)) { throw ""The runtime package for $Package was not created."" }
 Add-Type -Path (Join-Path $bin 'Microsoft.Dynamics.AXCreateDeployablePackageBase.dll')
 $combined = Join-Path (Split-Path $Output) ""AXCombinedRuntime_$Package.zip""

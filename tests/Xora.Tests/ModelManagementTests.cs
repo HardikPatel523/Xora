@@ -337,6 +337,191 @@ namespace Xora.Tests
             }
         }
 
+        [TestMethod]
+        public async Task ModelBuild_WaitsForAnotherCompileToReleaseThePackagesFiles_ThenBuilds()
+        {
+            using (var f = new UdeFixture())
+            {
+                var (packages, msbuild, buildProject) = BuildMachine(f);
+                var locks = new FakeLocks { LockedFor = 2, Holder = "Visual Studio's X++ compiler (xppcAgent.17.0, 17524)" };
+                var runner = new FakeMsBuild { WriteAssembly = true };
+                var log = new List<string>();
+                var builder = new MetadataModelBuilder(runner, msbuild, buildProject, locks) { LockWait = TimeSpan.FromSeconds(5), LockPoll = TimeSpan.FromMilliseconds(10) };
+
+                var result = await builder.BuildAsync(packages, "Contoso", Path.Combine(f.Root, "w"), log.Add, CancellationToken.None);
+
+                Assert.IsTrue(result.Succeeded, result.Problem);
+                Assert.IsNotNull(runner.Project, "built once the files were released");
+                Assert.IsTrue(log.Any(l => l.Contains("in use by Visual Studio's X++ compiler") && l.Contains("Waiting")), string.Join("\n", log));
+                Assert.IsTrue(log.Any(l => l.Contains("were released")));
+            }
+        }
+
+        [TestMethod]
+        public async Task ModelBuild_DoesNotStart_WhileThePackagesFilesStayLocked()
+        {
+            using (var f = new UdeFixture())
+            {
+                var (packages, msbuild, buildProject) = BuildMachine(f);
+                var locks = new FakeLocks { LockedFor = int.MaxValue, Holder = "Visual Studio's X++ compiler (xppcAgent.17.0, 17524)" };
+                var runner = new FakeMsBuild { WriteAssembly = true };
+                var builder = new MetadataModelBuilder(runner, msbuild, buildProject, locks) { LockWait = TimeSpan.FromMilliseconds(50), LockPoll = TimeSpan.FromMilliseconds(10) };
+
+                var result = await builder.BuildAsync(packages, "Contoso", Path.Combine(f.Root, "w"), null, CancellationToken.None);
+
+                Assert.IsFalse(result.Succeeded);
+                Assert.IsNull(runner.Project, "MSBuild never ran");
+                StringAssert.Contains(result.Problem, "Dynamics.AX.Contoso.1.pdb");
+                StringAssert.Contains(result.Problem, "xppcAgent");
+                StringAssert.Contains(result.Problem, "let it finish, then Retry");
+            }
+        }
+
+        [TestMethod]
+        public async Task ModelBuild_ExplainsAFileInUseDuringTheBuild()
+        {
+            using (var f = new UdeFixture())
+            {
+                var (packages, msbuild, buildProject) = BuildMachine(f);
+                var pdb = Path.Combine(packages, "Contoso", "bin", "Dynamics.AX.Contoso.27.pdb");
+                var runner = new FakeMsBuild
+                {
+                    Exit = 1,
+                    Lines =
+                    {
+                        @"C:\DynamicsSDK\Metadata\Microsoft.Dynamics.AX.Application.Build.targets(40,5): error MSB6006: ""Xppc.exe"" exited with code 2.",
+                        @"error : Fatal: " + pdb + "(0,0) - The process cannot access the file '" + pdb + "'. The error message was: 'The process cannot access the file because it is being used by another process.'.",
+                    },
+                };
+                var locks = new FakeLocks { Holder = "Visual Studio's X++ compiler (xppcAgent.17.0, 17524)" };
+
+                var result = await new MetadataModelBuilder(runner, msbuild, buildProject, locks).BuildAsync(packages, "Contoso", Path.Combine(f.Root, "w"), null, CancellationToken.None);
+
+                Assert.IsFalse(result.Succeeded);
+                StringAssert.Contains(result.Problem, "were in use during the build");
+                StringAssert.Contains(result.Problem, "Dynamics.AX.Contoso.27.pdb");
+                StringAssert.Contains(result.Problem, "Do not build the same package in Visual Studio and Xora at the same time");
+                CollectionAssert.AreEqual(new[] { pdb }, MetadataModelBuilder.InUseFiles(runner.Lines));
+            }
+        }
+
+        [TestMethod]
+        public void FileLocks_FindsTheCompiledFilesOfThePackage_AndAnExclusiveLock()
+        {
+            using (var f = new UdeFixture())
+            {
+                var bin = Path.Combine(f.Root, "Contoso", "bin");
+                Directory.CreateDirectory(bin);
+                foreach (var name in new[] { "Dynamics.AX.Contoso.dll", "Dynamics.AX.Contoso.1.pdb", "Dynamics.AX.Contoso.EventHandlersModule.netmodule", "Dynamics.AX.Contoso.ClassExtends.runtime", "Dynamics.AX.Other.dll" })
+                {
+                    File.WriteAllText(Path.Combine(bin, name), "x");
+                }
+
+                var outputs = FileLocks.BuildOutputs(f.Root, "Contoso").Select(Path.GetFileName).OrderBy(n => n).ToList();
+                CollectionAssert.AreEqual(new[] { "Dynamics.AX.Contoso.1.pdb", "Dynamics.AX.Contoso.dll", "Dynamics.AX.Contoso.EventHandlersModule.netmodule" }, outputs);
+
+                var pdb = Path.Combine(bin, "Dynamics.AX.Contoso.1.pdb");
+                Assert.AreEqual(0, FileLocks.Instance.Locked(new[] { pdb }).Count);
+                using (new FileStream(pdb, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    CollectionAssert.AreEqual(new[] { pdb }, FileLocks.Instance.Locked(new[] { pdb }));
+                    var holders = FileLocks.Instance.Holders(new[] { pdb });
+                    Assert.IsTrue(holders.Any(h => h.Contains(System.Diagnostics.Process.GetCurrentProcess().Id.ToString())), string.Join("; ", holders));
+                }
+
+                Assert.AreEqual("Visual Studio's X++ compiler", FileLocks.Describe("xppcAgent.17.0"));
+                Assert.AreEqual("the AOS (IIS)", FileLocks.Describe("w3wp"));
+            }
+        }
+
+        [TestMethod]
+        public void RuntimeDrop_HoldsOnlyRuntimeContent_NotTheWorkspace()
+        {
+            using (var f = new UdeFixture())
+            {
+                var package = Path.Combine(f.Root, "PackagesLocalDirectory", "I4C");
+                void Write(string relative, string text = "x")
+                {
+                    var path = Path.Combine(package, relative);
+                    Directory.CreateDirectory(Path.GetDirectoryName(path));
+                    File.WriteAllText(path, text);
+                }
+
+                Write(@"bin\Dynamics.AX.I4C.dll", "dll");
+                Write(@"bin\Dynamics.AX.I4C.1.netmodule");
+                Write(@"Reports\CsSlsSalesInvoice.rdl");
+                Write(@"Resources\en-US\I4C.resources.dll");
+                Write(@"Licenses\BAHARA\license_1.txt");
+                Write(@"AdditionalFiles\readme.txt");
+                Write(@"Descriptor\I4C.xml", "<AxModelInfo/>");
+                Write(@"I4C\AxClass\CsSlsAgentJson.xml");
+                Write(@"XppMetadata\I4C\AxClass\CsSlsAgentJson.xml");
+                Write(@".git\HEAD");
+                Write(@".claude\agents\I4CCID.md");
+                Write(@"Projects\Cs_12140_Prd\Cs_12140_Prd\Cs_12140_Prd.rnrproj");
+                Write(@"VisualStudioProjects\Watcher\Watcher.csproj");
+                Write(@"Cs_V8445_Drm\Cs_V8445_Drm.sln");
+                Write("I4C.xref");
+                Write("CLAUDE.md");
+                Write("BuildModelResult.xml");
+
+                var drop = Path.Combine(f.Root, "work", "drop", "I4C");
+                var left = RuntimeDrop.Stage(package, drop);
+
+                CollectionAssert.AreEquivalent(new[] { ".claude", ".git", "Cs_V8445_Drm", "Projects", "VisualStudioProjects" }, left);
+                var staged = Directory.GetFileSystemEntries(drop).Select(Path.GetFileName).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
+                CollectionAssert.AreEqual(new[] { "AdditionalFiles", "bin", "Descriptor", "I4C.xref", "Licenses", "Reports", "Resources" }, staged);
+                Assert.AreEqual("dll", File.ReadAllText(Path.Combine(drop, "bin", "Dynamics.AX.I4C.dll")));
+                Assert.IsTrue(File.Exists(Path.Combine(drop, "Resources", "en-US", "I4C.resources.dll")));
+
+                // Microsoft's packaging writes into the drop's AdditionalFiles: never into the package.
+                File.WriteAllText(Path.Combine(drop, "AdditionalFiles", "readme.txt"), "changed");
+                Assert.AreEqual("x", File.ReadAllText(Path.Combine(package, "AdditionalFiles", "readme.txt")));
+
+                RuntimeDrop.Remove(Path.GetDirectoryName(drop));
+                Assert.IsFalse(Directory.Exists(drop));
+                Assert.AreEqual("dll", File.ReadAllText(Path.Combine(package, "bin", "Dynamics.AX.I4C.dll")), "removing the drop leaves the package");
+                Assert.IsTrue(File.Exists(Path.Combine(package, ".git", "HEAD")));
+            }
+        }
+
+        [TestMethod]
+        public void Packaging_UsesTheStagedDrop_AndExplainsAPathOverTheLimit()
+        {
+            StringAssert.Contains(InstalledModelPackager.Script, "-packageDrop $PackageDrop");
+            var path = @"C:\Users\Hardik.p\AppData\Local\Temp\MU_t\627\bO\i4c\Projects\Cs_12140_Prd_AutoGenerationOfTheLicensePlateForNonBatchControlled\Cs_12140_Prd_AutoGenerationOfTheLicensePlateForNonBatchControlled\Cs_12140_Prd_AutoGenerationOfTheLicensePlateForNonBatchControlled.rnrproj";
+            Assert.AreEqual(path, InstalledModelPackager.LongPathIn(new[] { "Could not find a part of the path '" + path + "'." }));
+            Assert.IsNull(InstalledModelPackager.LongPathIn(new[] { @"Could not find a part of the path 'C:\short\file.txt'." }));
+        }
+
+        private static (string Packages, string MsBuild, string BuildProject) BuildMachine(UdeFixture f)
+        {
+            var packages = Path.Combine(f.Root, "PackagesLocalDirectory");
+            Directory.CreateDirectory(Path.Combine(packages, "Contoso", "Descriptor"));
+            Directory.CreateDirectory(Path.Combine(packages, "Contoso", "bin"));
+            File.WriteAllText(Path.Combine(packages, "Contoso", "Descriptor", "ContosoCore.xml"), "<AxModelInfo/>");
+            File.WriteAllText(Path.Combine(packages, "Contoso", "bin", "Dynamics.AX.Contoso.1.pdb"), "pdb");
+            var buildProject = Path.Combine(f.Root, "BuildMetadata.proj");
+            File.WriteAllText(buildProject, "<Project/>");
+            var msbuild = Path.Combine(f.Root, "MSBuild.exe");
+            File.WriteAllText(msbuild, "x");
+            return (packages, msbuild, buildProject);
+        }
+
+        /// <summary>Reports every file locked for the first <see cref="LockedFor"/> checks.</summary>
+        private sealed class FakeLocks : IFileLockProbe
+        {
+            private int checks;
+
+            public int LockedFor { get; set; }
+
+            public string Holder { get; set; }
+
+            public List<string> Locked(IEnumerable<string> files) => checks++ < LockedFor ? files.ToList() : new List<string>();
+
+            public List<string> Holders(IEnumerable<string> files) => new List<string> { Holder };
+        }
+
         private sealed class FakeMsBuild : IProcessRunner
         {
             public bool WriteAssembly { get; set; }

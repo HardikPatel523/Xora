@@ -24,13 +24,21 @@ namespace Xora.Ude.Packaging
         private readonly IProcessRunner runner;
         private readonly string msbuild;
         private readonly string buildProject;
+        private readonly IFileLockProbe locks;
 
-        public MetadataModelBuilder(IProcessRunner runner, string msbuildPath, string buildProject = null)
+        public MetadataModelBuilder(IProcessRunner runner, string msbuildPath, string buildProject = null, IFileLockProbe locks = null)
         {
             this.runner = runner ?? throw new ArgumentNullException(nameof(runner));
             msbuild = msbuildPath;
             this.buildProject = string.IsNullOrWhiteSpace(buildProject) ? LocateBuildProject() : buildProject;
+            this.locks = locks ?? FileLocks.Instance;
         }
+
+        /// <summary>How long the build waits for another compile to release the package's files before it gives up.</summary>
+        public TimeSpan LockWait { get; set; } = TimeSpan.FromMinutes(3);
+
+        /// <summary>How often the lock check is repeated while it waits.</summary>
+        public TimeSpan LockPoll { get; set; } = TimeSpan.FromSeconds(3);
 
         public string BuildProject => buildProject;
 
@@ -67,6 +75,64 @@ namespace Xora.Ude.Packaging
                 : new List<string>();
         }
 
+        /// <summary>
+        /// Waits until no process holds the package's compiled files (another compile of the same package, typically Visual
+        /// Studio's Build models), so Xppc does not fail minutes later with "being used by another process".
+        /// Returns null when the files are free, else the problem in words.
+        /// </summary>
+        private async Task<string> WaitForUnlockedAsync(string packagesRoot, string package, Action<string> log, CancellationToken cancellationToken)
+        {
+            var outputs = FileLocks.BuildOutputs(packagesRoot, package);
+            var locked = locks.Locked(outputs);
+            if (locked.Count == 0)
+            {
+                return null;
+            }
+
+            var holders = locks.Holders(locked);
+            log?.Invoke(Files(locked) + " of " + package + " are in use" + (holders.Count > 0 ? " by " + string.Join(", ", holders) : string.Empty) +
+                        ". Waiting up to " + Duration(LockWait) + " for them to be released before building.");
+            var until = DateTime.UtcNow + LockWait;
+            while (DateTime.UtcNow < until)
+            {
+                await Task.Delay(LockPoll, cancellationToken).ConfigureAwait(false);
+                locked = locks.Locked(outputs);
+                if (locked.Count == 0)
+                {
+                    log?.Invoke("The files of " + package + " were released; building.");
+                    return null;
+                }
+            }
+
+            return LockedMessage(package, locked, locks.Holders(locked), "before the build") + " Nothing was built, packaged or deployed.";
+        }
+
+        private static string LockedMessage(string package, IList<string> files, IList<string> holders, string when)
+        {
+            var who = holders.Count > 0 ? string.Join(", ", holders) : "another process";
+            var compile = holders.Count == 0 || holders.Any(h => h.IndexOf("X++ compile", StringComparison.OrdinalIgnoreCase) >= 0 || h.IndexOf("MSBuild", StringComparison.OrdinalIgnoreCase) >= 0);
+            return "The compiled files of " + package + " were in use " + when + " (" + Files(files) + ", held by " + who + "). " +
+                   (compile
+                       ? "A build of " + package + " is probably running in Visual Studio (Dynamics 365 › Build models): let it finish, then Retry. Do not build the same package in Visual Studio and Xora at the same time."
+                       : "Close or stop it, then Retry.");
+        }
+
+        /// <summary>The files Xppc reported as "being used by another process". Public for tests.</summary>
+        public static List<string> InUseFiles(IEnumerable<string> lines)
+        {
+            return (lines ?? Enumerable.Empty<string>())
+                .Where(l => l != null && l.IndexOf("being used by another process", StringComparison.OrdinalIgnoreCase) >= 0)
+                .Select(l => Regex.Match(l, @"cannot access the file '([^']+)'", RegexOptions.IgnoreCase))
+                .Where(m => m.Success)
+                .Select(m => m.Groups[1].Value)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+
+        private static string Files(IList<string> files) => Path.GetFileName(files[0]) + (files.Count > 1 ? " and " + (files.Count - 1) + " other file" + (files.Count > 2 ? "s" : string.Empty) : string.Empty);
+
+        private static string Duration(TimeSpan span) => span.TotalMinutes >= 1 ? Math.Round(span.TotalMinutes) + " min" : Math.Round(span.TotalSeconds) + " s";
+
         /// <summary>The orchestrating project (same shape as Microsoft's Metadata_Project_Build.proj). Public for tests.</summary>
         public static string OrchestratingProject(string buildProject, string package, IEnumerable<string> models, string packagesRoot, string outputPath, string logPath)
         {
@@ -98,6 +164,12 @@ namespace Xora.Ude.Packaging
             if (models.Count == 0)
             {
                 return new ModelBuildResult { Problem = "The package " + package + " has no model descriptors in " + packagesRoot + "." };
+            }
+
+            var lockProblem = await WaitForUnlockedAsync(packagesRoot, package, log, cancellationToken).ConfigureAwait(false);
+            if (lockProblem != null)
+            {
+                return new ModelBuildResult { Problem = lockProblem };
             }
 
             Directory.CreateDirectory(workFolder);
@@ -134,6 +206,12 @@ namespace Xora.Ude.Packaging
             var errors = result.Lines.Where(l => Regex.IsMatch(l, @"\berror\b", RegexOptions.IgnoreCase) && !Regex.IsMatch(l, @"\b0 errors\b", RegexOptions.IgnoreCase)).ToList();
             if (result.TimedOut || result.ExitCode != 0)
             {
+                var inUse = InUseFiles(result.Lines);
+                if (inUse.Count > 0)
+                {
+                    return new ModelBuildResult { Problem = LockedMessage(package, inUse, locks.Holders(inUse), "during the build") + " Nothing was packaged or deployed. Build logs: " + logs };
+                }
+
                 var first = errors.FirstOrDefault() ?? result.Lines.LastOrDefault(l => !string.IsNullOrWhiteSpace(l));
                 return new ModelBuildResult
                 {
