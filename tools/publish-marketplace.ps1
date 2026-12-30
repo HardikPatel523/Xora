@@ -34,10 +34,20 @@ foreach ($f in $Vsix, $manifest, (Join-Path $here 'overview.md')) {
     if (-not (Test-Path $f)) { throw "Missing $f. Run a Release build (build.ps1) first; it stages the bundle in Downloads\Xora-Marketplace." }
 }
 
-$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
-$vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VSSDK -property installationPath | Select-Object -First 1
-$publisher = if ($vs) { Join-Path $vs 'VSSDK\VisualStudioIntegration\Tools\Bin\VsixPublisher.exe' }
-if (-not $publisher -or -not (Test-Path $publisher)) { throw "VsixPublisher.exe not found (needs the 'Visual Studio extension development' workload)." }
+# VsixPublisher from the pinned NuGet package Microsoft.VSSDK.BuildTools, not Visual Studio's copy: 18.13.1091 refuses
+# every upload with "VS30063: You are not authorized" (2026-12-30), 18.12.1606 publishes. Same pin as the workflow.
+$vsixPublisherVersion = '18.12.1606'
+$toolFolder = Join-Path $env:LOCALAPPDATA "Xora\vssdk-buildtools\$vsixPublisherVersion"
+$publisher = Join-Path $toolFolder 'tools\vssdk\bin\VsixPublisher.exe'
+if (-not (Test-Path $publisher)) {
+    Write-Host "Downloading VsixPublisher (Microsoft.VSSDK.BuildTools $vsixPublisherVersion) from nuget.org..."
+    $nupkg = Join-Path ([IO.Path]::GetTempPath()) "vssdk-buildtools-$vsixPublisherVersion.zip"
+    Invoke-WebRequest "https://api.nuget.org/v3-flatcontainer/microsoft.vssdk.buildtools/$vsixPublisherVersion/microsoft.vssdk.buildtools.$vsixPublisherVersion.nupkg" -OutFile $nupkg -UseBasicParsing
+    Expand-Archive $nupkg $toolFolder -Force
+    Remove-Item $nupkg -ErrorAction SilentlyContinue
+}
+$signature = Get-AuthenticodeSignature $publisher
+if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') { throw "VsixPublisher.exe ($publisher) is not signed by Microsoft." }
 
 $saved = $false
 if (-not $Token) { $Token = $env:VSMARKETPLACE_PAT }
