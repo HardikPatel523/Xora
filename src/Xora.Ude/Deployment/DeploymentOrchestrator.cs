@@ -690,7 +690,8 @@ namespace Xora.Ude.Deployment
                     stage.Detail = step;
                     Save(record, false);
                 },
-                token).ConfigureAwait(false);
+                token,
+                PackageLabel.ForDeployment(request.Model, request.Package, request.Mode, request.DbSync, request.SourceCommit, record.Id)).ConfigureAwait(false);
         }
 
         /// <summary>SHA-256 of the package: the file, or every file of a unified package's folder. Public for tests.</summary>

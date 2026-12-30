@@ -37,6 +37,52 @@ namespace Xora.Ude.Packaging
     }
 
     /// <summary>
+    /// The names a unified package shows on the environment (Package Deployer's name of import, long name and
+    /// description, which Microsoft's <c>TemplatePackage.dll</c> reads from <c>PackageAssets\manifest.ppkg.json</c>).
+    /// Without them every package carries Microsoft's sample names (<c>FinOpsCloudDevSamplePackage01</c>).
+    /// </summary>
+    public sealed class PackageLabel
+    {
+        /// <summary>Identifier-like name of the import: letters, digits and '_' only.</summary>
+        public string Name { get; set; }
+
+        public string LongName { get; set; }
+
+        public string Description { get; set; }
+
+        /// <summary>The label of a deployment from Xora: Xora_&lt;Package&gt;, "Xora - &lt;Model&gt;" and what was deployed.</summary>
+        public static PackageLabel ForDeployment(string model, string package, DeploymentMode mode, DbSyncMode dbSync, string commit, string deploymentId)
+        {
+            var safe = new string((package ?? model ?? "Model").Select(c => char.IsLetterOrDigit(c) && c < 128 ? c : '_').ToArray());
+            var parts = new List<string>
+            {
+                "Deployed from Xora",
+                model == null || string.Equals(model, package, StringComparison.OrdinalIgnoreCase) ? "model " + package : "model " + model + " (package " + package + ")",
+                mode == DeploymentMode.Full ? "full model" : mode == DeploymentMode.Incremental ? "incremental" : mode.ToString(),
+                dbSync == DbSyncMode.None ? "no database sync" : dbSync == DbSyncMode.Module ? "model database sync" : "full database sync",
+            };
+            if (!string.IsNullOrWhiteSpace(commit))
+            {
+                parts.Add("commit " + (commit.Length > 10 ? commit.Substring(0, 10) : commit));
+            }
+
+            if (!string.IsNullOrWhiteSpace(deploymentId))
+            {
+                parts.Add("Xora deployment " + (deploymentId.Length > 8 ? deploymentId.Substring(0, 8) : deploymentId));
+            }
+
+            return new PackageLabel
+            {
+                Name = Truncate("Xora_" + safe, 100),
+                LongName = Truncate("Xora - " + (model ?? package), 100),
+                Description = Truncate(string.Join(", ", parts), 500),
+            };
+        }
+
+        private static string Truncate(string value, int max) => value.Length > max ? value.Substring(0, max) : value;
+    }
+
+    /// <summary>
     /// Packages the compiled binaries of a model installed on this machine (PackagesLocalDirectory) into a Power
     /// Platform unified package, with Microsoft's own tools and in Microsoft's own order:
     /// <list type="number">
@@ -132,7 +178,7 @@ namespace Xora.Ude.Packaging
         /// owns) and returns the path of its <c>TemplatePackage.dll</c>. <paramref name="onLine"/> receives the tools' output.
         /// Throws <see cref="PackagingException"/> with the tool's own error when a step fails.
         /// </summary>
-        public async Task<string> BuildAsync(string packagesRoot, string package, string outputFolder, Action<string> onLine, Action<string> onStep, CancellationToken cancellationToken)
+        public async Task<string> BuildAsync(string packagesRoot, string package, string outputFolder, Action<string> onLine, Action<string> onStep, CancellationToken cancellationToken, PackageLabel label = null)
         {
             var info = Inspect(packagesRoot, package, canBuild: false);
             if (!info.CanPackage)
@@ -215,7 +261,45 @@ namespace Xora.Ude.Packaging
                 throw new PackagingException(problem);
             }
 
+            if (label != null && ApplyLabel(Path.Combine(unified, "PackageAssets", "manifest.ppkg.json"), label))
+            {
+                onLine?.Invoke("Package name on the environment: " + label.LongName + " (" + label.Name + ")");
+            }
+
             return template;
+        }
+
+        /// <summary>
+        /// Writes <paramref name="label"/> into <c>PackageDefinition</c> of a unified package's manifest.ppkg.json and
+        /// keeps everything else. Returns false when there is no manifest or it is not the expected JSON (the package
+        /// then keeps Microsoft's names; a label is never a reason to fail a deployment). Public for tests.
+        /// </summary>
+        public static bool ApplyLabel(string manifestPath, PackageLabel label)
+        {
+            if (label == null || !File.Exists(manifestPath))
+            {
+                return false;
+            }
+
+            try
+            {
+                var serializer = new System.Web.Script.Serialization.JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+                if (!(serializer.DeserializeObject(File.ReadAllText(manifestPath)) is Dictionary<string, object> manifest) ||
+                    !(manifest.TryGetValue("PackageDefinition", out var value) && value is Dictionary<string, object> definition))
+                {
+                    return false;
+                }
+
+                definition["PackageName"] = label.Name;
+                definition["PackageLongName"] = label.LongName;
+                definition["PackageDescription"] = label.Description;
+                File.WriteAllText(manifestPath, serializer.Serialize(manifest), new UTF8Encoding(false));
+                return true;
+            }
+            catch (Exception ex) when (ex is ArgumentException || ex is InvalidOperationException || ex is IOException || ex is UnauthorizedAccessException)
+            {
+                return false;
+            }
         }
 
         /// <summary>A path of 248 characters or more in a "could not find a part of the path" error. Public for tests.</summary>

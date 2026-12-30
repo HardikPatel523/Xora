@@ -1,6 +1,6 @@
 Xora — X++ Developer Intelligence (preview)
 
-0.12.1
+0.12.2
 - New: Trace Explorer (Extensions › Xora › Trace Explorer). Open a D365 F&O trace (.etl) and see every
   X++ call and SQL statement in execution order, by session and request, with durations, captured SQL
   values, inferred parameter values (marked as inferred, with evidence), search, user/session/model
@@ -18,6 +18,9 @@ Xora — X++ Developer Intelligence (preview)
   that are a workspace (.git, .vs, .claude and folders with Visual Studio solutions or projects, such as
   Projects) are left out and listed in the log. They were packaged before, which made the package much
   larger and could fail the conversion with "Could not find a part of the path" on their long paths.
+- UDE Manager: a package made from an installed model carries a readable name on the environment:
+  "Xora - <model>" (name Xora_<package>) and a description of what was deployed (mode, database sync,
+  commit, Xora deployment id), instead of Microsoft's sample name FinOpsCloudDevSamplePackage01.
 
 0.11.8
 - Marketplace listing: full overview and screenshots of UDE Manager and Model Management.

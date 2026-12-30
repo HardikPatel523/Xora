@@ -494,6 +494,40 @@ namespace Xora.Tests
             Assert.IsNull(InstalledModelPackager.LongPathIn(new[] { @"Could not find a part of the path 'C:\short\file.txt'." }));
         }
 
+        [TestMethod]
+        public void UnifiedPackage_IsNamedAfterTheModel_AndKeepsTheRestOfTheManifest()
+        {
+            using (var f = new UdeFixture())
+            {
+                // The shape ModelUtil -convertToUnifiedPackage writes (Microsoft's sample values).
+                var manifest = Path.Combine(f.Root, "manifest.ppkg.json");
+                File.WriteAllText(manifest, "{\"SchemaVersion\":\"1.0\",\"PublisherId\":\"GUID\",\"PackageDefinition\":{\"AssetFolder\":\"PackageAssets\",\"PackageName\":\"FinOpsCloudDevSamplePackage01\",\"PackageLongName\":\"FinOpsCloudDevSamplePackage01\",\"PackageDescription\":\"This is a FinOps CloudDev sample Package\"},\"EnvironmentDependencies\":{\"Platform\":\"Standard|Premium\"}}");
+
+                var label = PackageLabel.ForDeployment("I4C", "I4C", DeploymentMode.Full, DbSyncMode.Full, "d4dd0452d59800c9c2d137a55860cba89bd94c3e", "3c5a891ab9ea4080ac8787dc03bd4546");
+                Assert.AreEqual("Xora_I4C", label.Name);
+                Assert.AreEqual("Xora - I4C", label.LongName);
+                Assert.AreEqual("Deployed from Xora, model I4C, full model, full database sync, commit d4dd0452d5, Xora deployment 3c5a891a", label.Description);
+                Assert.IsTrue(InstalledModelPackager.ApplyLabel(manifest, label));
+
+                var json = (Dictionary<string, object>)new System.Web.Script.Serialization.JavaScriptSerializer().DeserializeObject(File.ReadAllText(manifest));
+                var definition = (Dictionary<string, object>)json["PackageDefinition"];
+                Assert.AreEqual("Xora_I4C", definition["PackageName"]);
+                Assert.AreEqual("Xora - I4C", definition["PackageLongName"]);
+                Assert.AreEqual(label.Description, definition["PackageDescription"]);
+                Assert.AreEqual("PackageAssets", definition["AssetFolder"]);
+                Assert.AreEqual("GUID", json["PublisherId"]);
+                Assert.AreEqual("Standard|Premium", ((Dictionary<string, object>)json["EnvironmentDependencies"])["Platform"]);
+
+                var other = PackageLabel.ForDeployment("Contoso Core", "Contoso.Core-Ext", DeploymentMode.Incremental, DbSyncMode.None, null, null);
+                Assert.AreEqual("Xora_Contoso_Core_Ext", other.Name, "an identifier: letters, digits and '_'");
+                Assert.AreEqual("Deployed from Xora, model Contoso Core (package Contoso.Core-Ext), incremental, no database sync", other.Description);
+
+                File.WriteAllText(manifest, "not json");
+                Assert.IsFalse(InstalledModelPackager.ApplyLabel(manifest, label), "a manifest Xora cannot read keeps Microsoft's names");
+                Assert.IsFalse(InstalledModelPackager.ApplyLabel(Path.Combine(f.Root, "missing.json"), label));
+            }
+        }
+
         private static (string Packages, string MsBuild, string BuildProject) BuildMachine(UdeFixture f)
         {
             var packages = Path.Combine(f.Root, "PackagesLocalDirectory");
