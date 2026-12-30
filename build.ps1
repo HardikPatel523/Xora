@@ -26,6 +26,11 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 
+# The pre-commit check (docs, Marketplace screenshots, version) lives in .githooks: turn it on for this clone.
+if ((Test-Path (Join-Path $PSScriptRoot '.git')) -and (Get-Command git -ErrorAction SilentlyContinue)) {
+    if ((git config --get core.hooksPath) -ne '.githooks') { git config core.hooksPath .githooks }
+}
+
 foreach ($name in 'VisualStudioVersion', 'VSINSTALLDIR', 'VSCMD_VER', 'DevEnvDir', 'VCINSTALLDIR', 'VSSDK150INSTALL', 'VSSDKINSTALL', 'MSBuildLoadMicrosoftTargetsReadOnly', 'MSBuildExtensionsPath') {
     Remove-Item "env:$name" -ErrorAction SilentlyContinue
 }

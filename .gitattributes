@@ -10,3 +10,4 @@
 *.md text eol=crlf
 *.png binary
 web/vendor/*.min.js -diff
+.githooks/* text eol=lf
