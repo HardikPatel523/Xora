@@ -3,7 +3,12 @@
   <PropertyGroup>
     <TargetFramework>net48</TargetFramework>
     <RootNamespace>Xora.Analysis</RootNamespace>
+    <!-- Trace/: ETW payload decoding and memory-mapped node records use pointers. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Xora.Tests" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Xora.Core\Xora.Core.csproj" />
     <ProjectReference Include="..\Xora.Metadata\Xora.Metadata.csproj" />

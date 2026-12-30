@@ -681,7 +681,12 @@
           $('perf-opt-rules').checked = false;
           $('perf-opt-unused').checked = true;
         }
-        enterPerf(msg.preset === 'unused' ? 'findings' : undefined);
+        if (msg.preset === 'trace') {
+          state.perf.view = 'trace';
+          if (window.XoraTrace && window.XoraTrace.hasTrace()) state.perf.hot = 'exec';
+        }
+
+        enterPerf(msg.preset === 'unused' ? 'findings' : msg.preset === 'trace' ? 'trace' : undefined);
         break;
       case 'perfContext': state.perf.ctx = msg; $('perf-model').dataset.filled = ''; renderPerf(); break;
       case 'perfProgress': applyPerfProgress(msg); break;
@@ -694,6 +699,20 @@
         break;
       }
       case 'traceResult': applyTraceResult(msg); break;
+      case 'traceIndex':
+      case 'traceChildren':
+      case 'traceDetail':
+      case 'traceCode':
+      case 'traceSearch':
+      case 'traceLocate':
+      case 'traceRevealed':
+      case 'traceClosed':
+        if (window.XoraTrace && window.XoraTrace.onMessage(msg)) {
+          if (msg.type === 'traceClosed') { state.perf.trace = null; state.perf.hot = 'xpp'; }
+          if (state.mode === 'perf' && state.perf.view === 'trace') renderTrace();
+        }
+
+        break;
       case 'modelOpen': enterModels(); break;
       case 'modelInit': applyModelInit(msg); break;
       case 'modelGraph': loadModelGraph(msg); break;
@@ -3545,6 +3564,11 @@
 
   function renderPerf() {
     if (state.mode !== 'perf') return;
+    const t = state.perf.trace;
+    const exec = state.perf.view === 'trace' && !!t && !t.error && !!t.explorer && state.perf.hot === 'exec';
+    $('perf').classList.toggle('exec-wide', exec);
+    $('perf-body').classList.toggle('exec-mode', exec);
+    if (!exec && window.XoraTrace) window.XoraTrace.unmount();
     renderPerfSide();
     if (state.perf.view === 'trace') renderTrace();
     else renderFindings();
@@ -3789,8 +3813,12 @@
   function renderTrace() {
     const p = state.perf;
     const t = p.trace;
+    const exec = !!t && !t.error && !!t.explorer && p.hot === 'exec';
+    $('perf').classList.toggle('exec-wide', exec);
+    $('perf-body').classList.toggle('exec-mode', exec);
+    if (!exec && window.XoraTrace) window.XoraTrace.unmount();
     const tools = `<div class="imp-tools">
-        <button data-trace="import" class="primary" title="Import a Xora trace CSV (UTF-8)">Import trace…</button>
+        <button data-trace="import" class="primary" title="Import a D365 F&amp;O trace (.etl) or a Xora trace CSV. Processed locally; never uploaded.">Import trace…</button>
         <button data-trace="sample" title="Import the bundled, sanitized sample">Open sample</button>
         ${p.importing ? '<button data-trace="cancel">Cancel</button>' : ''}
         <span class="grow"></span>
@@ -3805,7 +3833,24 @@
 
     const resolved = t.xpp.filter((h) => h.resolution && h.resolution.status === 'resolved').length;
     const ambiguous = t.xpp.filter((h) => h.resolution && h.resolution.status === 'ambiguous').length;
-    $('perf-head').innerHTML = `<div class="line1"><span class="k">${esc(t.format)}</span><span class="pv" title="The Trace Parser native export format could not be verified; Xora imports a documented CSV">Preview</span><span class="title">${esc(t.file)}${t.sample ? ' (sample)' : ''}</span></div>
+    if (t.explorer) {
+      $('perf-head').innerHTML = `<div class="line1"><span class="k">${esc(t.format)}</span><span class="title">${esc(t.file)}</span>
+          <span class="imp-sum inline"><span class="stat"><b>${num(t.events)}</b>calls and statements</span><span class="stat"><b>${num(t.xppTotal)}</b>methods · ${resolved} in local source</span>
+          ${state.perf.result && !state.perf.result.error ? `<span class="stat"><b style="color:var(--handler)">${num(t.matched)}</b>findings matched</span>` : ''}</span></div>
+        <div class="seg exec">
+          <button data-hot="exec" class="${p.hot === 'exec' ? 'on' : ''}" title="Every call and statement in execution order, with values">Execution tree</button>
+          <button data-hot="xpp" class="${p.hot === 'xpp' ? 'on' : ''}">X++ hotspots · ${num(t.xppTotal)}</button>
+          <button data-hot="sql" class="${p.hot === 'sql' ? 'on' : ''}">SQL hotspots · ${num(t.sqlTotal)}</button>
+          <span class="grow"></span><div class="imp-tools inline">
+            <button data-trace="import" title="Import another trace (.etl or Xora trace CSV). Processed locally; never uploaded.">Import trace…</button>
+            ${p.importing ? '<button data-trace="cancel">Cancel</button>' : ''}</div>
+        </div>`;
+      if (exec) {
+        window.XoraTrace.render($('perf-body'));
+        return;
+      }
+    } else {
+      $('perf-head').innerHTML = `<div class="line1"><span class="k">${esc(t.format)}</span><span class="pv" title="The Trace Parser native export format could not be verified; Xora imports a documented CSV">Preview</span><span class="title">${esc(t.file)}${t.sample ? ' (sample)' : ''}</span></div>
       <div class="imp-sum">
         <span class="stat"><b>${num(t.rows)}</b>rows${t.skipped ? ` (${num(t.skipped)} skipped)` : ''}</span>
         <span class="stat"><b>${num(t.events)}</b>${t.preAggregated ? 'calls in pre-aggregated rows' : 'individual events'}</span>
@@ -3818,6 +3863,8 @@
         <button data-hot="sql" class="${p.hot === 'sql' ? 'on' : ''}">SQL hotspots · ${num(t.sqlTotal)}</button>
         <button data-hot="tree" class="${p.hot === 'tree' ? 'on' : ''}">Call tree</button>
       </div>`;
+    }
+
     const units = `<div class="imp-foot" style="margin:0 0 10px">Durations in milliseconds. ${esc((t.units || []).join('; '))}.
       ${t.preAggregated ? 'Rows are pre-aggregated: durations are totals over Count calls; average = total ÷ count; max only where the file has a Max column.' : 'Each row is one event: count = events with the same name; total and max are over those events; average = total ÷ count.'}
       Total is inclusive (includes called methods and SQL)${t.hasExclusive ? '; Excl. is exclusive time' : '; the file has no exclusive column'}. Trace content stays on this machine.</div>` +
@@ -3871,6 +3918,8 @@
     p.openTree = new Set(msg.callTree && msg.callTree.length ? ['t0'] : []);
     p.openSql = new Set();
     p.view = 'trace';
+    if (msg.explorer) p.hot = 'exec';
+    else if (p.hot === 'exec') p.hot = 'xpp';
     if (state.mode !== 'perf') enterPerf('trace');
     else renderPerf();
   }
@@ -4561,6 +4610,7 @@
         report('perfscan ' + (msg.arg || 'model'));
         break;
       case 'tracesample': state.perf.importing = true; send({ type: 'traceImport', sample: true }); report('tracesample'); break;
+      case 'tracesearch': if (window.XoraTrace) window.XoraTrace.testSearch(msg.arg || id); report('tracesearch ' + (msg.arg || id)); break;
       case 'mgdir': { // mgdir - dependents|dependencies [transitive]
         state.mg.deps = !(msg.arg || '').startsWith('dependents');
         state.mg.transitive = (msg.arg || '').includes('transitive');
@@ -4582,6 +4632,7 @@
   restyle();
   togglePanel(true);
   renderPanel(null);
+  if (window.XoraTrace) window.XoraTrace.init({ send, esc, toast, copyText });
   if (host) {
     host.addEventListener('message', (e) => handleMessage(e.data));
   }

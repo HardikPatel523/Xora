@@ -236,7 +236,7 @@ namespace Xora.Vsix
             await PerfScanAsync(new BridgeMessage { Type = "perfScan", ProjectOnly = projectOnly, Model = projectOnly ? null : arguments, PerformanceRules = false, UnusedCode = true });
         }
 
-        private async Task TraceImportAsync(bool sample)
+        private async Task TraceImportAsync(bool sample, string path = null)
         {
             await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
             string file;
@@ -244,12 +244,16 @@ namespace Xora.Vsix
             {
                 file = Path.Combine(ExtensionFolder, SampleTraceRelativePath);
             }
+            else if (!string.IsNullOrEmpty(path))
+            {
+                file = path;
+            }
             else
             {
                 var dialog = new Microsoft.Win32.OpenFileDialog
                 {
-                    Title = "Import a trace (Xora trace CSV)",
-                    Filter = "Xora trace CSV (*.csv)|*.csv|All files (*.*)|*.*",
+                    Title = "Import a trace",
+                    Filter = "Traces (*.etl;*.csv)|*.etl;*.csv|D365 F&O trace (*.etl)|*.etl|Xora trace CSV (*.csv)|*.csv|All files (*.*)|*.*",
                     CheckFileExists = true,
                     Multiselect = false,
                 };
@@ -280,12 +284,30 @@ namespace Xora.Vsix
                     }
                 });
                 var watch = Stopwatch.StartNew();
-                var resolver = new TraceNameResolver(new AxMetadataRepository(metadata.Catalog));
-                var result = await Task.Run(() => TraceCsvParser.ParseFile(file, resolver.Resolve, progress, token), token);
+                var isEtl = string.Equals(Path.GetExtension(file), ".etl", StringComparison.OrdinalIgnoreCase);
+                TraceImportResult result;
+                if (isEtl)
+                {
+                    result = await ImportEtlAsync(file, metadata, progress, token);
+                }
+                else
+                {
+                    CloseTrace();
+                    var resolver = new TraceNameResolver(new AxMetadataRepository(metadata.Catalog));
+                    result = await Task.Run(() => TraceCsvParser.ParseFile(file, resolver.Resolve, progress, token), token);
+                }
+
                 lastTrace = result;
                 var matched = lastScan == null ? 0 : TraceCorrelation.Attach(lastScan.Findings, result);
                 await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
-                Post(PerformancePayload.Trace(result, sample, matched));
+                var payload = PerformancePayload.Trace(result, sample, matched);
+                payload["explorer"] = isEtl;
+                Post(payload);
+                if (isEtl && explorer != null)
+                {
+                    Post(TracePayload.Index(explorer, matched));
+                }
+
                 if (lastScan != null)
                 {
                     Post(PerformancePayload.ObservedByFinding(lastScan.Findings));
@@ -299,7 +321,7 @@ namespace Xora.Vsix
                 await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
                 Post(new Dictionary<string, object> { ["type"] = "traceResult", ["error"] = "Import cancelled.", ["file"] = Path.GetFileName(file) });
             }
-            catch (Exception ex) when (ex is TraceFormatException || ex is IOException || ex is UnauthorizedAccessException || ex is System.Text.DecoderFallbackException)
+            catch (Exception ex) when (ex is TraceFormatException || ex is IOException || ex is UnauthorizedAccessException || ex is System.Text.DecoderFallbackException || ex is PlatformNotSupportedException)
             {
                 XoraLog.Warn("Trace import failed: " + ex.Message);
                 await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();

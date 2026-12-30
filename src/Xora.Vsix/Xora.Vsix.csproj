@@ -54,6 +54,7 @@
     <Compile Include="MethodMapToolWindow.cs" />
     <Compile Include="MethodMapController.cs" />
     <Compile Include="MethodMapController.Performance.cs" />
+    <Compile Include="MethodMapController.Trace.cs" />
     <Compile Include="MethodMapController.Models.cs" />
     <Compile Include="CommandHandlers.cs" />
     <Compile Include="UdeManagerToolWindow.cs" />

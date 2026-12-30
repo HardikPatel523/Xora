@@ -79,6 +79,33 @@ namespace Xora.Visualization
         public bool Dependencies { get; set; } = true;
 
         public bool Transitive { get; set; }
+
+        /// <summary>Trace Explorer: node id in the indexed trace (0 = root).</summary>
+        public int TraceNode { get; set; }
+
+        /// <summary>Trace Explorer: first node of a group of identical calls (0 = none).</summary>
+        public int TraceGroup { get; set; }
+
+        public int Limit { get; set; }
+
+        /// <summary>Trace Explorer: bind position (&gt; 0) or literal index (&lt; 0) of a value to reveal.</summary>
+        public int Slot { get; set; }
+
+        /// <summary>Trace Explorer: user index to reveal (-1 = none).</summary>
+        public int TraceUser { get; set; } = -1;
+
+        public IReadOnlyList<int> Users { get; set; } = new int[0];
+
+        public IReadOnlyList<int> Sessions { get; set; } = new int[0];
+
+        public IReadOnlyList<int> Models { get; set; } = new int[0];
+
+        public bool ShowSql { get; set; } = true;
+
+        /// <summary>Trace Explorer: hide calls shorter than this many milliseconds.</summary>
+        public double MinMilliseconds { get; set; }
+
+        public bool On { get; set; }
     }
 
     /// <summary>
@@ -89,10 +116,12 @@ namespace Xora.Visualization
     /// relations{ids}, relationDetail{id,target,requestId}, history{id,part?}, historyDiff{id,part,hash}, commitDetail{id,hash},
     /// openCommit{id,hash}, impact{id}, flowPath{ids,links?}, search{query,requestId}, findMethod, log{text},
     /// perfInit, perfScan{package?,model?,projectOnly?,rules?,unused?}, perfCancel, traceImport{sample?}, traceCancel, modelInit,
-    /// modelGraph{node,dependencies?,transitive?}, modelRefresh, openDescriptor{node}; open also takes lineOffset</item>
+    /// modelGraph{node,dependencies?,transitive?}, modelRefresh, openDescriptor{node}; open also takes lineOffset;
+    /// traceChildren{node,group?,offset,limit,requestId}, traceDetail{node,requestId}, traceSearch{query,requestId}, traceLocate{node},
+    /// traceFilter{users,sessions,models,sql,minUs}, traceReveal{node,slot} or {user}, traceRevealAll{on}, traceOpenSource{node}, traceClose</item>
     /// <item>VS → page: theme, graph, fragment, structure, structureCalls, relationDetail, history, historyDiff, commitDetail,
     /// impact, searchResult, status, showFinder, perfOpen, perfContext, perfProgress, perfResult, perfObserved, traceProgress,
-    /// traceResult, modelOpen, modelInit, modelGraph</item>
+    /// traceResult, modelOpen, modelInit, modelGraph, traceIndex, traceChildren, traceDetail, traceSearch, traceLocate, traceRevealed, traceClosed</item>
     /// </list>
     /// </summary>
     public static class BridgeProtocol
@@ -109,7 +138,9 @@ namespace Xora.Visualization
         {
             "ready", "expand", "open", "focus", "calls", "relations", "relationDetail", "history", "historyDiff", "commitDetail", "openCommit",
             "impact", "flowPath", "search", "findMethod", "log",
-            "perfInit", "perfScan", "perfCancel", "traceImport", "traceCancel", "modelInit", "modelGraph", "modelRefresh", "openDescriptor",
+            "perfInit", "perfScan", "perfCancel", "traceImport", "traceCancel", 
+            "traceChildren", "traceDetail", "traceCode", "traceSearch", "traceLocate", "traceFilter", "traceReveal", "traceRevealAll", "traceOpenSource", "traceClose",
+            "modelInit", "modelGraph", "modelRefresh", "openDescriptor",
         };
 
         private static readonly System.Text.RegularExpressions.Regex ModelName =
@@ -378,6 +409,80 @@ namespace Xora.Visualization
                 case "log":
                     message.Text = data.TryGetValue("text", out var t) && t is string text ? new string(text.Take(500).ToArray()) : string.Empty;
                     break;
+
+                case "traceChildren":
+                case "traceDetail":
+                case "traceCode":
+                case "traceLocate":
+                case "traceOpenSource":
+                    {
+                        var traceNode = ReadInt(data, "node", 0, int.MaxValue);
+                        if (traceNode == null)
+                        {
+                            error = "invalid node";
+                            return false;
+                        }
+
+                        message.TraceNode = traceNode.Value;
+                        message.TraceGroup = ReadInt(data, "group", 0, int.MaxValue) ?? 0;
+                        message.Offset = ReadInt(data, "offset", 0, int.MaxValue) ?? 0;
+                        message.Limit = ReadInt(data, "limit", 1, 1000) ?? 200;
+                        message.RequestId = ReadInt(data, "requestId", 0, int.MaxValue) ?? 0;
+                        break;
+                    }
+
+                case "traceSearch":
+                    message.Query = data.TryGetValue("query", out var traceQuery) && traceQuery is string tq && tq.Length <= 200 ? tq : null;
+                    message.RequestId = ReadInt(data, "requestId", 0, int.MaxValue) ?? 0;
+                    if (message.Query == null)
+                    {
+                        error = "invalid query";
+                        return false;
+                    }
+
+                    break;
+
+                case "traceFilter":
+                    {
+                        if (!ReadIntList(data, "users", out var users) || !ReadIntList(data, "sessions", out var sessions) || !ReadIntList(data, "models", out var models))
+                        {
+                            error = "invalid filter";
+                            return false;
+                        }
+
+                        message.Users = users;
+                        message.Sessions = sessions;
+                        message.Models = models;
+                        message.ShowSql = !(data.TryGetValue("sql", out var sql) && sql is bool showSql && !showSql);
+                        message.MinMilliseconds = (ReadInt(data, "minUs", 0, 600_000_000) ?? 0) / 1000.0;
+                        break;
+                    }
+
+                case "traceReveal":
+                    {
+                        var user = ReadInt(data, "user", 0, 100_000);
+                        if (user != null)
+                        {
+                            message.TraceUser = user.Value;
+                            break;
+                        }
+
+                        var revealNode = ReadInt(data, "node", 1, int.MaxValue);
+                        var slot = ReadInt(data, "slot", -10_000, 10_000);
+                        if (revealNode == null || slot == null || slot == 0)
+                        {
+                            error = "invalid value";
+                            return false;
+                        }
+
+                        message.TraceNode = revealNode.Value;
+                        message.Slot = slot.Value;
+                        break;
+                    }
+
+                case "traceRevealAll":
+                    message.On = data.TryGetValue("on", out var on) && on is bool isOn && isOn;
+                    break;
             }
 
             return true;
@@ -431,6 +536,35 @@ namespace Xora.Visualization
             {
                 return null;
             }
+        }
+
+        /// <summary>An optional list of at most 500 non-negative integers.</summary>
+        private static bool ReadIntList(Dictionary<string, object> data, string key, out IReadOnlyList<int> list)
+        {
+            list = new int[0];
+            if (!data.TryGetValue(key, out var value) || value == null)
+            {
+                return true;
+            }
+
+            if (!(value is object[] items) || items.Length > 500)
+            {
+                return false;
+            }
+
+            var result = new List<int>();
+            foreach (var item in items)
+            {
+                if (!(item is int i) || i < 0)
+                {
+                    return false;
+                }
+
+                result.Add(i);
+            }
+
+            list = result;
+            return true;
         }
 
         private static string ReadModelName(Dictionary<string, object> data, string key) =>

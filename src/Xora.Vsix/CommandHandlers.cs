@@ -55,6 +55,9 @@ namespace Xora.Vsix
             // Xora.FindUnusedCode [project | model]: Performance Lens set to unused code only (needs the cross-reference database).
             commands.AddCommand(Create(package, XoraIds.FindUnusedCode, args => package.Controller.ShowUnusedCodeAsync(args)));
 
+            // Xora.TraceExplorer [path to .etl]: Performance Lens › Trace with the execution tree; with a path, imports that trace.
+            commands.AddCommand(Create(package, XoraIds.TraceExplorer, args => package.Controller.ShowTraceExplorerAsync(args)));
+
             // Xora.ModelDependencies [model or package]: the dependency graph of that item (default: the active project's model).
             commands.AddCommand(Create(package, XoraIds.ModelDependencies, args => package.Controller.ShowModelDependenciesAsync(args)));
 

@@ -29,11 +29,12 @@ namespace Xora.Vsix
         public const int FindUnusedCode = 0x0108;
         public const int UdeManager = 0x0109;
         public const int ModelManagement = 0x010A;
+        public const int TraceExplorer = 0x010B;
 
         public const string UdeToolWindowString = "6f0b8a52-3c41-4d7e-9a9e-2b8f1c7d5e13";
         public const string ModelToolWindowString = "3d2c9e61-8a4b-4f0e-b7d1-5c6a9e2f4b87";
 
-        public const string Version = "0.11.8-preview";
+        public const string Version = "0.12.1-preview";
     }
 
     [PackageRegistration(UseManagedResourcesOnly = true, AllowsBackgroundLoading = true)]

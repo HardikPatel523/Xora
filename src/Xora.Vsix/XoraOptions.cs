@@ -61,6 +61,19 @@ namespace Xora.Vsix
         [Description("Semicolon-separated package folders. Leave empty to auto-detect (PackagesLocalDirectory / UDE configuration).")]
         public string MetadataRoots { get; set; } = string.Empty;
 
+        [Category("Trace Explorer")]
+        [DisplayName("Value masking")]
+        [Description("How captured and inferred values of imported traces are shown. PersonalData (default): user ids and values that look personal " +
+                     "(names, e-mail, phone, address, bank and tax ids) are masked until you reveal them. AllValues: every value is masked. " +
+                     "Off: values are shown as traced. Traces are processed locally and never uploaded in any mode.")]
+        [DefaultValue(Xora.Analysis.Trace.TraceMaskingMode.PersonalData)]
+        public Xora.Analysis.Trace.TraceMaskingMode TraceMasking { get; set; } = Xora.Analysis.Trace.TraceMaskingMode.PersonalData;
+
+        [Category("Trace Explorer")]
+        [DisplayName("Instrumentation manifests folder")]
+        [Description("Folder with the AOS instrumentation manifests (*.man) used to decode .etl traces. Leave empty to use …\\AOSService\\webroot\\bin\\Monitoring.")]
+        public string TraceManifestFolder { get; set; } = string.Empty;
+
         public MethodMapOptions ToMethodMapOptions() => new MethodMapOptions
         {
             Depth = Depth,

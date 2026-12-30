@@ -1,5 +1,24 @@
 Xora — X++ Developer Intelligence (preview)
 
+0.12.1
+- New: Trace Explorer (Extensions › Xora › Trace Explorer). Open a D365 F&O trace (.etl) and see every
+  X++ call and SQL statement in execution order, by session and request, with durations, captured SQL
+  values, inferred parameter values (marked as inferred, with evidence), search, user/session/model
+  filters and Open in editor. Decoded locally with the AOS instrumentation manifests; nothing is uploaded.
+- Code view: the selected call's source with its parameter values on the signature, the SQL it ran (time,
+  rows, captured values) under each select, and the time of every method it called on the calling line.
+- Personal data in traces (user ids, names, e-mail, phone, bank and tax ids) is masked until revealed;
+  Tools › Options › Xora › Trace Explorer sets the masking level.
+- Trace import accepts .etl files; the X++/SQL hotspots and finding correlation work for them too.
+- UDE Manager: a model build no longer collides with a build of the same package in Visual Studio
+  (Dynamics 365 › Build models). It waits up to 3 minutes for the package's .pdb/.dll/.netmodule files
+  to be released, then builds; if they stay in use, or a file is taken during the build, it names the
+  process holding them (for example Visual Studio's X++ compiler) instead of "Xppc.exe exited with code 2".
+- UDE Manager: a package made from an installed model holds only runtime content. Folders of the package
+  that are a workspace (.git, .vs, .claude and folders with Visual Studio solutions or projects, such as
+  Projects) are left out and listed in the log. They were packaged before, which made the package much
+  larger and could fail the conversion with "Could not find a part of the path" on their long paths.
+
 0.11.8
 - Marketplace listing: full overview and screenshots of UDE Manager and Model Management.
 

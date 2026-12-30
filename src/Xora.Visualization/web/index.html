@@ -6,6 +6,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'">
   <title>Xora</title>
   <link rel="stylesheet" href="app.css">
+  <link rel="stylesheet" href="trace.css">
 </head>
 <body>
   <div id="cy" aria-label="Xora map"></div>
@@ -90,7 +91,7 @@
       <div class="hist-head"><span class="hist-title">Performance Lens</span>
         <div class="seg" role="tablist" aria-label="Performance view">
           <button id="perf-view-findings" class="on" title="Static review of the selected scope">Findings</button>
-          <button id="perf-view-trace" title="Observed timings from an imported trace (preview: Xora trace CSV)">Trace <span class="pv">Preview</span></button>
+          <button id="perf-view-trace" title="Execution tree and observed timings of an imported trace (.etl or Xora trace CSV), processed locally">Trace</button>
         </div>
       </div>
       <div class="perf-side" id="perf-side">
@@ -229,6 +230,7 @@
 
   <script src="vendor/cytoscape.min.js"></script>
   <script src="vendor/cytoscape-dagre.min.js"></script>
+  <script src="trace.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

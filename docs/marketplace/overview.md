@@ -39,7 +39,27 @@ Every finding has its evidence, likely consequence, a concrete next step and how
 
 ![Performance Lens: a grid display method that queries per row](screenshots/05-performance-lens-form-finding.png)
 
-**Trace import (preview):** import observed X++ and SQL timings from a documented CSV format to see hotspots, a call tree, and observed timings next to matching findings.
+### Trace Explorer
+Open a D365 F&O trace (`.etl`) as it was captured on the server (*Extensions › Xora › Trace Explorer*, or *Performance Lens › Trace › Import trace…*) and walk through what really ran: every X++ method call and SQL statement, nested in execution order, by session and request.
+
+- **Execution tree** with duration, self time and a share-of-parent bar on every call; repeated calls (a loop calling `InventTable::find` 128 times) collapse into one row you can expand.
+- **SQL statements** under the method that ran them, with the operation, table, preparation and fetch time.
+- **Captured values**: the SQL bind values and literals recorded in the trace, matched to their columns (`ACCOUNTNUM = US-004`).
+- **Inferred parameter values**: when a method's own select compares a field to an unmodified parameter (`where custTable.AccountNum == _custAccount`), Xora shows `_custAccount ≈ US-004`, drawn dashed with its evidence. Inferred values are never shown as traced data or as local variables.
+- **Search** by class, method, statement or value; **filter** by user, session and model, hide SQL or short calls.
+- **Code view**: select a method call and see its source with what that call did on each line: its parameter values on the signature, each select with the SQL time, rows and captured values under it, and every method it called with call count and time (click to jump to it in the tree).
+- **Details panel** with timing, captured and inferred values, the statement with its values, totals across the trace, and **Open in editor** for methods in your local metadata.
+- Built for large traces: decoded and indexed on disk (millions of events), only visible rows are drawn.
+
+**Privacy:** traces are decoded on your machine with the AOS instrumentation manifests; nothing is uploaded and nothing is deployed to the customer environment. User ids and values that look personal are masked until you reveal them (configurable in *Tools › Options › Xora*). The index is encrypted with a key that exists only in memory and is deleted when you close the trace.
+
+![Trace Explorer: code view of a call with the SQL values and call timings on its lines](screenshots/13-trace-explorer.png)
+
+![Trace Explorer: a statement with its captured values, a masked personal value and the SQL with values](screenshots/14-trace-explorer-sql-values.png)
+
+![Trace Explorer: the inferred parameter on the signature and the captured value under the select](screenshots/15-trace-explorer-inferred-values.png)
+
+**Trace CSV (preview):** you can also import observed X++ and SQL timings from a documented CSV format to see hotspots and observed timings next to matching findings.
 
 ![Trace import with the bundled sample](screenshots/06-trace-import.png)
 
@@ -66,7 +86,7 @@ Export, import, replace and delete the models of a development VM with Microsoft
 
 ## Getting started
 
-- Right-click in the X++ editor and choose **Xora › Show in Xora**, or use **Extensions › Xora**: *Show in Xora*, *Show History*, *Performance Lens*, *Find Unused Code*, *Model Dependencies*, *Find Element or Method…*
+- Right-click in the X++ editor and choose **Xora › Show in Xora**, or use **Extensions › Xora**: *Show in Xora*, *Show History*, *Performance Lens*, *Find Unused Code*, *Trace Explorer*, *Model Dependencies*, *Find Element or Method…*
 - Switch views with the tabs at the top of the Xora window: Impact, Flow, Relations, History, Performance, Models.
 
 ## Requirements
@@ -74,12 +94,14 @@ Export, import, replace and delete the models of a development VM with Microsoft
 - Visual Studio 2022 or 2026 with the Dynamics 365 Finance and Operations development tools.
 - A development configuration with a cross-reference database (DYNAMICSXREFDB) for Impact, Flow, Relations and unused code; build with cross-references enabled.
 - Installed metadata (PackagesLocalDirectory) for Performance Lens and Model Dependencies; local Git for History.
+- Trace Explorer: a trace captured on the server (`.etl`) and the AOS instrumentation manifests (`…\AOSService\webroot\bin\Monitoring`, present on development VMs; another folder can be set in Tools › Options).
+
 - Microsoft Edge WebView2 Runtime (installed with Visual Studio).
 - UDE Manager: the Power Platform CLI (UDE Manager installs Microsoft's Windows build for you after you accept its license, or get it from https://aka.ms/PowerAppsCLI) and the System Administrator role in each environment, or an Azure DevOps pipeline for pipeline deployments.
 
 ## Privacy
 
-Xora has no telemetry and no backend. Its analysis runs entirely on your machine and makes no network calls. Only UDE Manager connects out, and only to the environments and Azure DevOps organization you register, when you ask it to. Sign-in tokens stay in the Power Platform CLI's encrypted cache, and an Azure DevOps token is stored encrypted for your Windows account. Xora reads the cross-reference database with read-only queries and reads metadata, Git history and imported traces locally. It never changes code, metadata, indexes or the database.
+Xora has no telemetry and no backend. Its analysis runs entirely on your machine and makes no network calls. Only UDE Manager connects out, and only to the environments and Azure DevOps organization you register, when you ask it to. Sign-in tokens stay in the Power Platform CLI's encrypted cache, and an Azure DevOps token is stored encrypted for your Windows account. Xora reads the cross-reference database with read-only queries and reads metadata, Git history and imported traces locally. Imported traces are decoded and indexed on this machine only, never uploaded; their index is encrypted and deleted when the trace is closed. It never changes code, metadata, indexes or the database.
 
 ## Preview
 

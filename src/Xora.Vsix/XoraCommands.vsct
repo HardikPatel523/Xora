@@ -118,6 +118,18 @@
           <LocCanonicalName>.Xora.FindUnusedCode</LocCanonicalName>
         </Strings>
       </Button>
+      <!-- Trace Explorer: execution tree of an imported D365 trace (.etl), processed locally. -->
+      <Button guid="guidXoraCmdSet" id="cmdTraceExplorer" priority="0x0106" type="Button">
+        <Parent guid="guidXoraCmdSet" id="XoraMenuGroup" />
+        <Icon guid="ImageCatalogGuid" id="HierarchyTracking" />
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <CommandFlag>AllowParams</CommandFlag>
+        <Strings>
+          <ButtonText>Trace Explorer</ButtonText>
+          <CanonicalName>.Xora.TraceExplorer</CanonicalName>
+          <LocCanonicalName>.Xora.TraceExplorer</LocCanonicalName>
+        </Strings>
+      </Button>
       <!-- Model & Package Dependencies from the installed model descriptors (read-only). -->
       <Button guid="guidXoraCmdSet" id="cmdModelDependencies" priority="0x0107" type="Button">
         <Parent guid="guidXoraCmdSet" id="XoraMenuGroup" />
@@ -210,6 +222,7 @@
       <IDSymbol name="cmdPerformanceLens" value="0x0106" />
       <IDSymbol name="cmdModelDependencies" value="0x0107" />
       <IDSymbol name="cmdFindUnusedCode" value="0x0108" />
+      <IDSymbol name="cmdTraceExplorer" value="0x010B" />
     </GuidSymbol>
   </Symbols>
 </CommandTable>

@@ -421,6 +421,7 @@ namespace Xora.Vsix
             searchCts.Cancel();
             perfCts.Cancel();
             traceCts.Cancel();
+            CloseTrace();
             if (themeHooked)
             {
                 VSColorTheme.ThemeChanged -= OnThemeChanged;
@@ -557,6 +558,18 @@ namespace Xora.Vsix
                 case "traceImport":
                 case "traceCancel":
                     OnPerformanceMessage(message);
+                    break;
+                case "traceChildren":
+                case "traceDetail":
+                case "traceCode":
+                case "traceSearch":
+                case "traceLocate":
+                case "traceFilter":
+                case "traceReveal":
+                case "traceRevealAll":
+                case "traceOpenSource":
+                case "traceClose":
+                    OnTraceExplorerMessage(message);
                     break;
                 case "modelInit":
                 case "modelGraph":

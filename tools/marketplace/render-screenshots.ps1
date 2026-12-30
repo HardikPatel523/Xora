@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Renders the Marketplace screenshots of the UDE Manager and Model Management pages (09-12) with sample data.
+  Renders the Marketplace screenshots of the UDE Manager, Model Management and Trace Explorer pages (09-15) with sample data.
 .DESCRIPTION
   Uses the real pages from src\Xora.Visualization\web with a mock Visual Studio host that answers them with sample
   data only (Microsoft's FleetManagement model names, Contoso and Fabrikam environments), in headless Microsoft Edge
@@ -42,11 +42,23 @@ try {
     $html = $html.Replace('<script src="models.js"></script>', '<script src="mock.js"></script><script src="models.js"></script>')
     [IO.File]::WriteAllText((Join-Path $work 'models\index.html'), $html)
 
+    # Trace Explorer: the main Xora page with a fictional trace (Contoso demo company, made-up values).
+    New-Item -ItemType Directory (Join-Path $work 'main') | Out-Null
+    Copy-Item (Join-Path $web '*') (Join-Path $work 'main') -Recurse -Exclude 'ude', 'models'
+    Copy-Item (Join-Path $PSScriptRoot 'mock-trace.js') (Join-Path $work 'main\mock.js')
+    $html = [IO.File]::ReadAllText((Join-Path $web 'index.html'))
+    $html = [regex]::Replace($html, '<meta http-equiv="Content-Security-Policy"[^>]*>', '')
+    $html = $html.Replace('<script src="trace.js"></script>', '<script src="mock.js"></script><script src="trace.js"></script>')
+    [IO.File]::WriteAllText((Join-Path $work 'main\index.html'), $html)
+
     $shots = @(
         @('ude/index.html#workspace', '09-ude-manager-workspace.png'),
         @('ude/index.html#deploy,instpref', '10-ude-manager-deploy-installed-model.png'),
         @('ude/index.html#activity,running', '11-ude-manager-activity.png'),
-        @('models/index.html', '12-model-management.png')
+        @('models/index.html', '12-model-management.png'),
+        @('main/index.html#light-builder', '13-trace-explorer.png'),
+        @('main/index.html#light-sql', '14-trace-explorer-sql-values.png'),
+        @('main/index.html#light', '15-trace-explorer-inferred-values.png')
     )
     New-Item -ItemType Directory $OutputFolder -Force | Out-Null
     foreach ($s in $shots) {
