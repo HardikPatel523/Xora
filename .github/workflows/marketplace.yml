@@ -2,8 +2,8 @@
 # (docs/marketplace/overview.md) and every screenshot listed in docs/marketplace/publishManifest.json.
 #
 # It publishes only when the extension version in source.extension.vsixmanifest changed (or when started by hand),
-# so ordinary commits only build and test. Screenshots 09-12 (UDE Manager, Model Management) are rendered fresh from
-# the real pages with sample data; 01-08 (the main Xora window) come from the repository.
+# so ordinary commits only build and test. Screenshots 09-15 (UDE Manager, Model Management, Trace Explorer) are rendered
+# fresh from the real pages with sample data; 01-08 (the main Xora window) come from the repository.
 #
 # One-time setup: repository Settings › Secrets and variables › Actions › New repository secret
 #   Name: VS_MARKETPLACE_PAT   Value: an Azure DevOps personal access token with the scope Marketplace › Manage.
@@ -52,7 +52,7 @@ jobs:
           "version=$current" >> $env:GITHUB_OUTPUT
           "publish=$($publish.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
 
-      - name: Render screenshots 09-12 (sample data)
+      - name: Render screenshots 09-15 (sample data)
         shell: pwsh
         run: ./tools/marketplace/render-screenshots.ps1
 
