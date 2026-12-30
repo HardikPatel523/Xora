@@ -79,21 +79,11 @@ jobs:
             "::warning::The repository secret VS_MARKETPLACE_PAT is not set, so version ${{ steps.version.outputs.version }} was built but not published."
             exit 0
           }
-          # VsixPublisher comes from a pinned NuGet package, not from the runner's Visual Studio: the 18.13.1091 copy
-          # refuses every upload with "VS30063: You are not authorized", with old and new tokens (2026-12-30; also
-          # madskristensen/publish-marketplace issue 4), and 18.12.1606 publishes. Raise the pin only after a
-          # version has published. When this step fails with VS30063, compare the version below with the last run
-          # that published before renewing the token.
-          $version = '18.12.1606'
-          $nupkg = Join-Path $env:RUNNER_TEMP 'vssdk-buildtools.zip'
-          $tools = Join-Path $env:RUNNER_TEMP 'vssdk-buildtools'
-          Invoke-WebRequest "https://api.nuget.org/v3-flatcontainer/microsoft.vssdk.buildtools/$version/microsoft.vssdk.buildtools.$version.nupkg" -OutFile $nupkg
-          Expand-Archive $nupkg $tools -Force
-          $publisher = Join-Path $tools 'tools\vssdk\bin\VsixPublisher.exe'
-          if (-not (Test-Path $publisher)) { throw "VsixPublisher.exe not found in Microsoft.VSSDK.BuildTools $version" }
-          $signature = Get-AuthenticodeSignature $publisher
-          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') { throw "VsixPublisher.exe is not signed by Microsoft." }
-          "Using VsixPublisher $((Get-Item $publisher).VersionInfo.FileVersion) from Microsoft.VSSDK.BuildTools $version"
+          # VsixPublisher from a pinned NuGet package with the binding redirects it lacks, not the runner's Visual
+          # Studio copy (18.13.1091 refuses every upload with VS30063). See tools/get-vsixpublisher.ps1. When this step
+          # fails with VS30063, compare the VsixPublisher version in the log with the last run that published before
+          # renewing the token.
+          $publisher = & ./tools/get-vsixpublisher.ps1 -Folder (Join-Path $env:RUNNER_TEMP 'vssdk-buildtools') | Select-Object -Last 1
           $vsix = (Resolve-Path src/Xora.Vsix/bin/Release/Xora.vsix).Path
           Set-Location docs/marketplace   # overview.md and screenshots/ are relative to the manifest
           & $publisher publish -payload $vsix -publishManifest publishManifest.json -personalAccessToken $env:VS_MARKETPLACE_PAT

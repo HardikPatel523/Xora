@@ -92,7 +92,7 @@ if ($Configuration -eq 'Release' -and -not $NoDownloadsCopy -and (Test-Path $vsi
         New-Item -ItemType Directory $bundle -Force | Out-Null
         Get-ChildItem $bundle -Force | Remove-Item -Recurse -Force
         $market = Join-Path $PSScriptRoot 'docs\marketplace'
-        Copy-Item $vsix, (Join-Path $market 'publishManifest.json'), (Join-Path $market 'overview.md'), (Join-Path $PSScriptRoot 'tools\publish-marketplace.ps1') $bundle
+        Copy-Item $vsix, (Join-Path $market 'publishManifest.json'), (Join-Path $market 'overview.md'), (Join-Path $PSScriptRoot 'tools\publish-marketplace.ps1'), (Join-Path $PSScriptRoot 'tools\get-vsixpublisher.ps1') $bundle
         New-Item -ItemType Directory (Join-Path $bundle 'screenshots') | Out-Null
         Copy-Item (Join-Path $market 'screenshots\*.png') (Join-Path $bundle 'screenshots')
         $assets = (Get-Content (Join-Path $market 'publishManifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json).assetFiles

@@ -34,20 +34,8 @@ foreach ($f in $Vsix, $manifest, (Join-Path $here 'overview.md')) {
     if (-not (Test-Path $f)) { throw "Missing $f. Run a Release build (build.ps1) first; it stages the bundle in Downloads\Xora-Marketplace." }
 }
 
-# VsixPublisher from the pinned NuGet package Microsoft.VSSDK.BuildTools, not Visual Studio's copy: 18.13.1091 refuses
-# every upload with "VS30063: You are not authorized" (2026-12-30), 18.12.1606 publishes. Same pin as the workflow.
-$vsixPublisherVersion = '18.12.1606'
-$toolFolder = Join-Path $env:LOCALAPPDATA "Xora\vssdk-buildtools\$vsixPublisherVersion"
-$publisher = Join-Path $toolFolder 'tools\vssdk\bin\VsixPublisher.exe'
-if (-not (Test-Path $publisher)) {
-    Write-Host "Downloading VsixPublisher (Microsoft.VSSDK.BuildTools $vsixPublisherVersion) from nuget.org..."
-    $nupkg = Join-Path ([IO.Path]::GetTempPath()) "vssdk-buildtools-$vsixPublisherVersion.zip"
-    Invoke-WebRequest "https://api.nuget.org/v3-flatcontainer/microsoft.vssdk.buildtools/$vsixPublisherVersion/microsoft.vssdk.buildtools.$vsixPublisherVersion.nupkg" -OutFile $nupkg -UseBasicParsing
-    Expand-Archive $nupkg $toolFolder -Force
-    Remove-Item $nupkg -ErrorAction SilentlyContinue
-}
-$signature = Get-AuthenticodeSignature $publisher
-if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') { throw "VsixPublisher.exe ($publisher) is not signed by Microsoft." }
+# The pinned VsixPublisher (not Visual Studio's 18.13 copy, which refuses uploads with VS30063); same as the workflow.
+$publisher = & (Join-Path $PSScriptRoot 'get-vsixpublisher.ps1') | Select-Object -Last 1
 
 $saved = $false
 if (-not $Token) { $Token = $env:VSMARKETPLACE_PAT }
